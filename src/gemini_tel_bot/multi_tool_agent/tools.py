@@ -517,6 +517,7 @@ async def generate_image_impl(
     use_uploaded_photo: bool = False,
     thread_id: int | None = None,
     aspect_ratio: str = "1:1",
+    reference_image: tuple[bytes, str] | None = None,
 ) -> dict[str, Any]:
     """Generates or edits an image based on a prompt (and optional user-uploaded photo) using Google's Gemini Image or Imagen API."""
     logger.info(
@@ -547,7 +548,7 @@ async def generate_image_impl(
         image_bytes: bytes | None = None
         mime_type: str = "image/png"
 
-        cached_photo = (
+        cached_photo = reference_image or (
             get_latest_user_photo(chat_id, thread_id=thread_id)
             if (use_uploaded_photo and chat_id is not None)
             else None

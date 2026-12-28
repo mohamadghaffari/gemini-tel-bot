@@ -95,7 +95,7 @@
       margin-bottom: 12px;
     }
     .card-title {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -104,6 +104,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+    }
+    .sub-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--hint);
+      margin: 12px 0 7px;
+      display: block;
     }
     .model-grid {
       display: grid;
@@ -157,6 +164,157 @@
       color: var(--accent-text);
       border-color: transparent;
     }
+
+    /* Visual Aspect Ratio Cards */
+    .ratio-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 7px;
+    }
+    .ratio-card {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      border-radius: 12px;
+      padding: 9px 4px 8px;
+      cursor: pointer;
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 5px;
+      transition: all 0.15s;
+    }
+    .ratio-card.selected {
+      border-color: var(--accent);
+      background: rgba(91, 140, 255, 0.15);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .ratio-stage {
+      height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ratio-rect {
+      border: 2px solid var(--hint);
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.14);
+      transition: all 0.15s;
+    }
+    .ratio-card.selected .ratio-rect {
+      border-color: var(--accent);
+      background: rgba(91, 140, 255, 0.28);
+    }
+    .ratio-num {
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .ratio-tag {
+      font-size: 10px;
+      color: var(--hint);
+      line-height: 1.1;
+    }
+
+    /* Voice Cards with Live Play Button */
+    .voice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .voice-card {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      border-radius: 12px;
+      padding: 9px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .voice-card.selected {
+      border-color: var(--accent);
+      background: rgba(91, 140, 255, 0.14);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .voice-meta { text-align: left; }
+    .voice-name { font-size: 13px; font-weight: 700; color: var(--text); }
+    .voice-vibe { font-size: 11px; color: var(--hint); }
+    .voice-play-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(91, 140, 255, 0.16);
+      color: var(--text);
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.12s, background 0.15s;
+    }
+    .voice-play-btn:active { transform: scale(0.92); }
+    .voice-play-btn.playing {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+    .voice-player-wrap {
+      margin-top: 10px;
+      display: none;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .voice-player-wrap audio {
+      width: 100%;
+      height: 34px;
+      margin-top: 6px;
+    }
+
+    /* Reference Photo Dropzone */
+    .upload-box {
+      border: 1.5px dashed rgba(148, 163, 184, 0.35);
+      border-radius: 12px;
+      padding: 12px;
+      text-align: center;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.02);
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .upload-box:hover {
+      border-color: var(--accent);
+      background: rgba(91, 140, 255, 0.06);
+    }
+    .ref-preview-row {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 8px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .ref-preview-row img {
+      width: 56px;
+      height: 56px;
+      object-fit: cover;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+    .ref-preview-info {
+      flex: 1;
+      text-align: left;
+      font-size: 12px;
+      overflow: hidden;
+    }
+
     .switch-row {
       display: flex;
       align-items: center;
@@ -222,6 +380,7 @@
       background: var(--accent);
       color: var(--accent-text);
       width: 100%;
+      text-decoration: none;
       transition: opacity 0.15s;
     }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -232,6 +391,11 @@
     .btn-danger {
       background: rgba(239, 68, 68, 0.18);
       color: #f87171;
+    }
+    .btn-sm {
+      padding: 7px 12px;
+      font-size: 12px;
+      width: auto;
     }
     .btn-row { display: flex; gap: 8px; margin-top: 10px; }
     .save-bar {
@@ -292,6 +456,11 @@
       margin-bottom: 12px;
       display: none;
     }
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 12px 0;
+    }
   </style>
 </head>
 <body>
@@ -300,7 +469,7 @@
   <div class="hero">
     <div class="hero-top">
       <h1>✨ Gemini Studio</h1>
-      <span id="versionBadge" class="badge">v0.3 · Rich Mode</span>
+      <span id="versionBadge" class="badge">v0.4 · Rich Mode</span>
     </div>
     <p id="heroSubtitle">Loading your Telegram configuration...</p>
   </div>
@@ -342,13 +511,31 @@
     </div>
 
     <div class="card">
-      <div class="card-title"><span>🗣️ Voice TTS Speaker</span></div>
-      <div id="voicePills" class="pill-row"></div>
+      <div class="card-title">
+        <span>🗣️ Voice TTS Speaker</span>
+        <span class="muted">Tap ▶ to listen</span>
+      </div>
+      <div id="voiceGrid" class="voice-grid"></div>
+      <div id="voicePlayerWrap" class="voice-player-wrap">
+        <div id="voicePlayerLabel" class="muted"></div>
+        <audio id="voicePreviewAudio" controls></audio>
+      </div>
     </div>
 
     <div class="card">
       <div class="card-title"><span>🖼️ Default Image Aspect Ratio</span></div>
-      <div id="ratioPills" class="pill-row"></div>
+      <div id="ratioGrid" class="ratio-grid"></div>
+      <div class="divider"></div>
+      <div class="switch-row">
+        <div>
+          <div style="font-weight:700;font-size:14px;">📎 Send Images as Uncompressed File</div>
+          <div class="switch-desc">Delivers full original resolution via Telegram document instead of compressed photo.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="sendAsFileDefaultToggle" />
+          <span class="slider"></span>
+        </label>
+      </div>
     </div>
   </section>
 
@@ -385,20 +572,58 @@
   <section id="tab-studio" class="panel">
     <div class="card">
       <div class="card-title"><span>🎨 Nano Banana 3 Image Studio</span></div>
-      <textarea id="studioImgPrompt" rows="3" placeholder="Describe the image to create (e.g., Cozy futuristic Berlin cafe in the rain, neon reflections, cinematic lighting)..."></textarea>
-      <div class="pill-row" id="studioImgStyles" style="margin:10px 0;"></div>
-      <div class="pill-row" id="studioRatioPills" style="margin-bottom:10px;"></div>
+
+      <span class="sub-label" style="margin-top:2px;">📸 Reference Photo (Optional — for editing or restyling)</span>
+      <input type="file" id="refPhotoInput" accept="image/*" style="display:none;" />
+      <div id="refUploadBox" class="upload-box">
+        <div style="font-weight:700;font-size:13px;">Tap to upload a reference photo</div>
+        <div class="muted" style="margin-top:2px;">Swap backgrounds, apply art styles, or transform your photo</div>
+      </div>
+      <div id="refPreviewRow" class="ref-preview-row">
+        <img id="refThumbImg" alt="Reference thumbnail" />
+        <div class="ref-preview-info">
+          <div id="refFileName" style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+          <div class="muted">Attached for image-to-image editing</div>
+        </div>
+        <button id="removeRefBtn" class="btn btn-danger btn-sm" type="button">✕</button>
+      </div>
+
+      <span class="sub-label">✍️ Prompt</span>
+      <textarea id="studioImgPrompt" rows="3" placeholder="Describe the image to create or how to edit your reference photo..."></textarea>
+
+      <span class="sub-label">✨ Style Presets</span>
+      <div class="pill-row" id="studioImgStyles"></div>
+
+      <span class="sub-label">📐 Aspect Ratio</span>
+      <div class="ratio-grid" id="studioRatioGrid"></div>
+
+      <div class="divider"></div>
       <div class="switch-row" style="margin-bottom:10px;">
-        <span class="muted">Also send result to my Telegram chat</span>
+        <span style="font-size:13px;font-weight:600;">Send result to my Telegram chat</span>
         <label class="switch">
           <input type="checkbox" id="imgSendToChat" checked />
           <span class="slider"></span>
         </label>
       </div>
+      <div class="switch-row" style="margin-bottom:12px;">
+        <div>
+          <div style="font-size:13px;font-weight:600;">📎 Send as High-Quality File</div>
+          <div class="switch-desc">Uncompressed original resolution (no Telegram photo compression)</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="studioImgAsFile" />
+          <span class="slider"></span>
+        </label>
+      </div>
+
       <button id="genImgBtn" class="btn" type="button">✨ Generate Image</button>
+
       <div id="imgPreviewBox" class="preview-box">
         <img id="imgPreviewEl" alt="Generated preview" />
-        <div id="imgPreviewCaption" class="muted" style="margin-top:6px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+          <span id="imgPreviewCaption" class="muted"></span>
+          <a id="imgDownloadLink" class="btn btn-secondary btn-sm" download="gemini_studio.jpg">⬇️ Save HQ</a>
+        </div>
       </div>
     </div>
 
@@ -406,8 +631,8 @@
       <div class="card-title"><span>🎵 Lyria 4 Music Studio</span></div>
       <textarea id="studioMusicPrompt" rows="3" placeholder="Describe genre, instruments, mood, tempo (e.g., Warm lo-fi Rhodes piano with soft rain and mellow drums)..."></textarea>
       <div class="pill-row" id="studioMusicMoods" style="margin:10px 0;"></div>
-      <div class="switch-row" style="margin-bottom:10px;">
-        <span class="muted">Also send audio track to my Telegram chat</span>
+      <div class="switch-row" style="margin-bottom:12px;">
+        <span style="font-size:13px;font-weight:600;">Also send audio track to my Telegram chat</span>
         <label class="switch">
           <input type="checkbox" id="musicSendToChat" checked />
           <span class="slider"></span>
@@ -442,8 +667,18 @@
       studio_ratio: "1:1",
       custom_system_prompt: "",
       rich_messages_enabled: true,
+      send_images_as_file: false,
       persona_presets: {},
-      models: []
+      models: [],
+      options: {
+        thinking_levels: ["auto", "minimal", "low", "medium", "high"],
+        tts_voices: ["Kore", "Puck", "Charon", "Fenrir", "Aoede", "Zephyr"],
+        aspect_ratios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+        persona_presets: {}
+      },
+      ref_image_base64: null,
+      ref_image_mime: null,
+      voice_samples_cache: {}
     };
 
     const MODEL_BADGES = {
@@ -455,6 +690,23 @@
       "gemini-3.1-pro-preview": "💎 Pro 3.1",
       "gemma-4-31b-it": "🔓 Open 31B",
       "gemma-4-26b-a4b-it": "🔓 Open 26B"
+    };
+
+    const VOICE_META = {
+      "Kore": "Firm · Clear",
+      "Puck": "Upbeat · Energetic",
+      "Charon": "Informative · Deep",
+      "Fenrir": "Excitable · Bold",
+      "Aoede": "Breezy · Warm",
+      "Zephyr": "Bright · Smooth"
+    };
+
+    const RATIO_SPECS = {
+      "1:1":  { w: 22, h: 22, label: "Square" },
+      "16:9": { w: 30, h: 17, label: "Wide" },
+      "9:16": { w: 16, h: 28, label: "Story" },
+      "4:3":  { w: 26, h: 20, label: "Classic" },
+      "3:4":  { w: 20, h: 26, label: "Portrait" }
     };
 
     function haptic(type = "light") {
@@ -538,24 +790,111 @@
       });
     }
 
+    function renderRatioGrid(containerId, ratios, currentVal, onPick) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = "";
+      ratios.forEach((ratio) => {
+        const spec = RATIO_SPECS[ratio] || { w: 22, h: 22, label: ratio };
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "ratio-card" + (ratio === currentVal ? " selected" : "");
+        card.innerHTML = `
+          <div class="ratio-stage">
+            <div class="ratio-rect" style="width:${spec.w}px;height:${spec.h}px;"></div>
+          </div>
+          <div class="ratio-num">${ratio}</div>
+          <div class="ratio-tag">${spec.label}</div>
+        `;
+        card.addEventListener("click", () => {
+          haptic("light");
+          onPick(ratio);
+        });
+        el.appendChild(card);
+      });
+    }
+
+    async function playVoiceSample(voiceName, playBtn) {
+      const wrap = document.getElementById("voicePlayerWrap");
+      const label = document.getElementById("voicePlayerLabel");
+      const audio = document.getElementById("voicePreviewAudio");
+
+      if (state.voice_samples_cache[voiceName]) {
+        wrap.style.display = "block";
+        label.textContent = `🔊 Sample: ${voiceName} (${VOICE_META[voiceName] || "Gemini TTS"})`;
+        audio.src = state.voice_samples_cache[voiceName];
+        audio.play().catch(() => {});
+        return;
+      }
+
+      const prevText = playBtn.textContent;
+      playBtn.disabled = true;
+      playBtn.textContent = "⏳";
+      try {
+        const res = await apiFetch("/api/webapp/preview-voice", {
+          method: "POST",
+          body: JSON.stringify({ voice_name: voiceName })
+        });
+        state.voice_samples_cache[voiceName] = res.audio_data_url;
+        wrap.style.display = "block";
+        label.textContent = `🔊 Sample: ${voiceName} (${VOICE_META[voiceName] || "Gemini TTS"})`;
+        audio.src = res.audio_data_url;
+        audio.play().catch(() => {});
+        haptic("light");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        playBtn.disabled = false;
+        playBtn.textContent = prevText;
+      }
+    }
+
+    function renderVoiceGrid(voices) {
+      const grid = document.getElementById("voiceGrid");
+      grid.innerHTML = "";
+      voices.forEach((voice) => {
+        const card = document.createElement("div");
+        card.className = "voice-card" + (voice === state.tts_voice ? " selected" : "");
+        card.innerHTML = `
+          <div class="voice-meta">
+            <div class="voice-name">${voice}</div>
+            <div class="voice-vibe">${VOICE_META[voice] || "Gemini TTS"}</div>
+          </div>
+          <button type="button" class="voice-play-btn" title="Listen to ${voice}">▶</button>
+        `;
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".voice-play-btn")) return;
+          haptic("light");
+          state.tts_voice = voice;
+          renderVoiceGrid(voices);
+        });
+        const playBtn = card.querySelector(".voice-play-btn");
+        playBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          state.tts_voice = voice;
+          renderVoiceGrid(voices);
+          const freshBtn = grid.querySelectorAll(".voice-play-btn")[voices.indexOf(voice)] || playBtn;
+          playVoiceSample(voice, freshBtn);
+        });
+        grid.appendChild(card);
+      });
+    }
+
     function renderAllOptions(options) {
+      state.options = options;
       renderPills("thinkingPills", options.thinking_levels, state.thinking_level, (v) => {
         state.thinking_level = v;
         renderAllOptions(options);
       }, (v) => v.charAt(0).toUpperCase() + v.slice(1));
 
-      renderPills("voicePills", options.tts_voices, state.tts_voice, (v) => {
-        state.tts_voice = v;
-        renderAllOptions(options);
-      });
+      renderVoiceGrid(options.tts_voices);
 
-      renderPills("ratioPills", options.aspect_ratios, state.image_aspect_ratio, (v) => {
+      renderRatioGrid("ratioGrid", options.aspect_ratios, state.image_aspect_ratio, (v) => {
         state.image_aspect_ratio = v;
         state.studio_ratio = v;
         renderAllOptions(options);
       });
 
-      renderPills("studioRatioPills", options.aspect_ratios, state.studio_ratio, (v) => {
+      renderRatioGrid("studioRatioGrid", options.aspect_ratios, state.studio_ratio, (v) => {
         state.studio_ratio = v;
         renderAllOptions(options);
       });
@@ -580,6 +919,69 @@
       updatePromptCounter();
     });
 
+    // Reference Photo Upload (client-side downscale to <=1600px JPEG for fast reliable upload)
+    const refInput = document.getElementById("refPhotoInput");
+    const refUploadBox = document.getElementById("refUploadBox");
+    const refPreviewRow = document.getElementById("refPreviewRow");
+    const genImgBtn = document.getElementById("genImgBtn");
+
+    refUploadBox.addEventListener("click", () => refInput.click());
+
+    function updateGenBtnLabel() {
+      genImgBtn.textContent = state.ref_image_base64
+        ? "✨ Edit Photo with Nano Banana 3"
+        : "✨ Generate Image";
+    }
+
+    document.getElementById("removeRefBtn").addEventListener("click", () => {
+      haptic("light");
+      state.ref_image_base64 = null;
+      state.ref_image_mime = null;
+      refInput.value = "";
+      refPreviewRow.style.display = "none";
+      refUploadBox.style.display = "block";
+      updateGenBtnLabel();
+    });
+
+    refInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showToast("Please choose an image file", true);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+          state.ref_image_base64 = dataUrl;
+          state.ref_image_mime = "image/jpeg";
+          document.getElementById("refThumbImg").src = dataUrl;
+          document.getElementById("refFileName").textContent = file.name || "Uploaded photo";
+          refUploadBox.style.display = "none";
+          refPreviewRow.style.display = "flex";
+          updateGenBtnLabel();
+          showToast("Reference photo attached!");
+        };
+        img.onerror = () => showToast("Could not read that image", true);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
     // Studio quick style chips
     const IMG_STYLES = ["Photorealistic", "Cyberpunk Neon", "Studio Minimalist", "Watercolor", "3D Render"];
     const MUSIC_MOODS = ["Lo-Fi Chill", "Upbeat Synthwave", "Cinematic Orchestra", "Acoustic Guitar", "Ambient Focus"];
@@ -593,6 +995,9 @@
       ta.value = ta.value.trim() ? `${ta.value.trim()}, ${mood}` : `${mood} instrumental track, `;
       ta.focus();
     });
+
+    // Render default visual grids immediately even before bootstrap completes
+    renderAllOptions(state.options);
 
     async function bootstrap() {
       if (!initData) {
@@ -611,6 +1016,7 @@
         state.studio_ratio = data.preferences.image_aspect_ratio;
         state.custom_system_prompt = data.preferences.custom_system_prompt || "";
         state.rich_messages_enabled = data.preferences.rich_messages_enabled;
+        state.send_images_as_file = Boolean(data.preferences.send_images_as_file);
         state.models = data.models || [];
         state.persona_presets = data.options.persona_presets || {};
 
@@ -620,6 +1026,8 @@
           : `Default Key: ${data.message_count}/${data.default_key_message_limit} msgs`;
         document.getElementById("heroSubtitle").textContent = `Hi ${name} · ${usage}`;
         document.getElementById("richModeToggle").checked = state.rich_messages_enabled;
+        document.getElementById("sendAsFileDefaultToggle").checked = state.send_images_as_file;
+        document.getElementById("studioImgAsFile").checked = state.send_images_as_file;
         document.getElementById("customPromptInput").value = state.custom_system_prompt;
         updatePromptCounter();
         document.getElementById("keyStatusBadge").textContent = data.has_custom_api_key
@@ -641,6 +1049,7 @@
       btn.disabled = true;
       btn.textContent = "Saving...";
       try {
+        const sendAsFileVal = document.getElementById("sendAsFileDefaultToggle").checked;
         await apiFetch("/api/webapp/settings", {
           method: "POST",
           body: JSON.stringify({
@@ -649,9 +1058,12 @@
             tts_voice: state.tts_voice,
             image_aspect_ratio: state.image_aspect_ratio,
             custom_system_prompt: document.getElementById("customPromptInput").value,
-            rich_messages_enabled: document.getElementById("richModeToggle").checked
+            rich_messages_enabled: document.getElementById("richModeToggle").checked,
+            send_images_as_file: sendAsFileVal
           })
         });
+        state.send_images_as_file = sendAsFileVal;
+        document.getElementById("studioImgAsFile").checked = sendAsFileVal;
         showToast("Preferences saved!");
       } catch (err) {
         showToast(err.message, true);
@@ -690,32 +1102,39 @@
       }
     });
 
-    document.getElementById("genImgBtn").addEventListener("click", async () => {
+    genImgBtn.addEventListener("click", async () => {
       const prompt = document.getElementById("studioImgPrompt").value.trim();
       if (!prompt) return showToast("Enter an image prompt first", true);
-      const btn = document.getElementById("genImgBtn");
-      btn.disabled = true;
-      btn.textContent = "🎨 Generating with Nano Banana 3...";
+      genImgBtn.disabled = true;
+      genImgBtn.textContent = state.ref_image_base64
+        ? "🎨 Editing photo with Nano Banana 3..."
+        : "🎨 Generating with Nano Banana 3...";
       try {
         const res = await apiFetch("/api/webapp/generate-image", {
           method: "POST",
           body: JSON.stringify({
             prompt,
             aspect_ratio: state.studio_ratio,
-            send_to_chat: document.getElementById("imgSendToChat").checked
+            send_to_chat: document.getElementById("imgSendToChat").checked,
+            send_as_file: document.getElementById("studioImgAsFile").checked,
+            reference_image_base64: state.ref_image_base64,
+            reference_image_mime_type: state.ref_image_mime
           })
         });
         document.getElementById("imgPreviewEl").src = res.image_data_url;
+        const dl = document.getElementById("imgDownloadLink");
+        dl.href = res.image_data_url;
+        dl.download = res.filename || "gemini_studio.jpg";
         document.getElementById("imgPreviewCaption").textContent = res.sent_to_chat
-          ? "✅ Sent to your Telegram chat!"
+          ? (res.sent_as_file ? "✅ Sent as HQ uncompressed file!" : "✅ Sent to your Telegram chat!")
           : "Generated preview ready";
         document.getElementById("imgPreviewBox").style.display = "block";
-        showToast("Image generated!");
+        showToast(state.ref_image_base64 ? "Photo edited!" : "Image generated!");
       } catch (err) {
         showToast(err.message, true);
       } finally {
-        btn.disabled = false;
-        btn.textContent = "✨ Generate Image";
+        genImgBtn.disabled = false;
+        updateGenBtnLabel();
       }
     });
 

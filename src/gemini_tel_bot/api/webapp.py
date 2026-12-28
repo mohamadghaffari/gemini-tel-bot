@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,11 @@ from ..config import (
 )
 from ..db import get_user_settings_from_db, save_user_settings_to_db
 from ..gemini_utils import fetch_available_models_for_user
-from ..multi_tool_agent.tools import generate_image_impl, generate_music_impl
+from ..multi_tool_agent.tools import (
+    generate_image_impl,
+    generate_music_impl,
+    generate_speech_impl,
+)
 from ..preferences import (
     AVAILABLE_ASPECT_RATIOS,
     AVAILABLE_TTS_VOICES,
@@ -56,13 +61,21 @@ class UpdateSettingsRequest(BaseModel):
     image_aspect_ratio: str | None = None
     custom_system_prompt: str | None = Field(default=None, max_length=1500)
     rich_messages_enabled: bool | None = None
+    send_images_as_file: bool | None = None
     gemini_api_key: str | None = None  # Set to "__CLEAR__" to remove custom key
+
+
+class VoicePreviewRequest(BaseModel):
+    voice_name: str = "Kore"
 
 
 class StudioImageRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=1000)
     aspect_ratio: str = "1:1"
     send_to_chat: bool = True
+    send_as_file: bool = False
+    reference_image_base64: str | None = None
+    reference_image_mime_type: str | None = None
 
 
 class StudioMusicRequest(BaseModel):
@@ -259,6 +272,7 @@ async def webapp_update_settings(
         image_aspect_ratio=payload.image_aspect_ratio,
         custom_system_prompt=payload.custom_system_prompt,
         rich_messages_enabled=payload.rich_messages_enabled,
+        send_images_as_file=payload.send_images_as_file,
     )
 
     masked_key = (
@@ -276,12 +290,33 @@ async def webapp_update_settings(
     }
 
 
-@router.post("/api/webapp/generate-image")
-async def webapp_generate_image(
-    payload: StudioImageRequest,
+@router.post("/api/webapp/preview-voice")
+async def webapp_preview_voice(
+    payload: VoicePreviewRequest,
     user: TelegramWebAppUser = Depends(get_authenticated_user),
 ) -> dict[str, Any]:
-    """Generates an image using Nano Banana 3 from the Mini App Studio."""
+    """Returns a cached or freshly generated Gemini 3.8 TTS audio preview for the chosen speaker voice."""
+    voice_name = payload.voice_name.strip()
+    if voice_name not in AVAILABLE_TTS_VOICES:
+        raise HTTPException(
+            status_code=400, detail=f"Unsupported voice '{voice_name}'."
+        )
+
+    cache_path = os.path.join(
+        tempfile.gettempdir(), f"gemini_tel_bot_voice_preview_{voice_name}.wav"
+    )
+    if os.path.exists(cache_path) and os.path.getsize(cache_path) > 100:
+        with open(cache_path, "rb") as f:
+            cached_bytes = f.read()
+        b64 = base64.b64encode(cached_bytes).decode("ascii")
+        return {
+            "ok": True,
+            "voice_name": voice_name,
+            "mime_type": "audio/wav",
+            "audio_data_url": f"data:audio/wav;base64,{b64}",
+            "cached": True,
+        }
+
     chat_id = user.chat_id
     user_settings = await get_user_settings_from_db(chat_id)
     api_key = (
@@ -293,6 +328,84 @@ async def webapp_generate_image(
             detail="No Gemini API key configured. Set one in Persona & Key.",
         )
 
+    sample_text = f"Hi! I am {voice_name}. This is how my voice sounds on your Gemini Telegram bot."
+    res = await generate_speech_impl(
+        text_to_speak=sample_text,
+        api_key_for_tool=api_key,
+        voice_name=voice_name,
+    )
+    if res.get("status") != "success" or not res.get("file_path"):
+        raise HTTPException(
+            status_code=500, detail=res.get("message", "Voice preview failed.")
+        )
+
+    temp_file = str(res["file_path"])
+    mime_type = str(res.get("mime_type", "audio/wav"))
+    try:
+        with open(temp_file, "rb") as f:
+            audio_bytes = f.read()
+        try:
+            with open(cache_path, "wb") as cf:
+                cf.write(audio_bytes)
+        except Exception as cache_err:
+            logger.debug(f"Could not cache voice preview for {voice_name}: {cache_err}")
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        return {
+            "ok": True,
+            "voice_name": voice_name,
+            "mime_type": mime_type,
+            "audio_data_url": f"data:{mime_type};base64,{b64}",
+            "cached": False,
+        }
+    finally:
+        if os.path.exists(temp_file):
+            try:
+                os.remove(temp_file)
+            except Exception:
+                pass
+
+
+@router.post("/api/webapp/generate-image")
+async def webapp_generate_image(
+    payload: StudioImageRequest,
+    user: TelegramWebAppUser = Depends(get_authenticated_user),
+) -> dict[str, Any]:
+    """Generates or edits an image using Nano Banana 3 from the Mini App Studio."""
+    chat_id = user.chat_id
+    user_settings = await get_user_settings_from_db(chat_id)
+    api_key = (
+        user_settings.get("gemini_api_key") if user_settings else None
+    ) or GOOGLE_API_KEY
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="No Gemini API key configured. Set one in Persona & Key.",
+        )
+
+    reference_tuple: tuple[bytes, str] | None = None
+    if payload.reference_image_base64:
+        b64_raw = payload.reference_image_base64.strip()
+        ref_mime = (payload.reference_image_mime_type or "image/jpeg").strip().lower()
+        if b64_raw.startswith("data:") and "," in b64_raw:
+            header, b64_raw = b64_raw.split(",", 1)
+            if ";" in header and header.startswith("data:"):
+                ref_mime = header[5:].split(";", 1)[0].lower() or ref_mime
+        if not ref_mime.startswith("image/"):
+            raise HTTPException(
+                status_code=400, detail="Reference file must be an image."
+            )
+        try:
+            ref_bytes = base64.b64decode(b64_raw, validate=True)
+        except Exception:
+            raise HTTPException(
+                status_code=400, detail="Invalid base64 reference image."
+            )
+        if len(ref_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(
+                status_code=400, detail="Reference image exceeds 10 MB limit."
+            )
+        reference_tuple = (ref_bytes, ref_mime)
+
     ratio = (
         payload.aspect_ratio
         if payload.aspect_ratio in AVAILABLE_ASPECT_RATIOS
@@ -302,8 +415,9 @@ async def webapp_generate_image(
         prompt=payload.prompt,
         api_key_for_tool=api_key,
         chat_id=chat_id,
-        use_uploaded_photo=False,
+        use_uploaded_photo=bool(reference_tuple),
         aspect_ratio=ratio,
+        reference_image=reference_tuple,
     )
     if res.get("status") != "success" or not res.get("file_path"):
         raise HTTPException(
@@ -312,6 +426,8 @@ async def webapp_generate_image(
 
     file_path = str(res["file_path"])
     mime_type = str(res.get("mime_type", "image/jpeg"))
+    ext = ".png" if "png" in mime_type else ".jpg"
+    filename = f"gemini_studio_{int(time.time())}{ext}"
     try:
         with open(file_path, "rb") as f:
             raw_bytes = f.read()
@@ -320,24 +436,35 @@ async def webapp_generate_image(
         if payload.send_to_chat:
             bot = _get_live_bot_instance()
             if bot is not None:
+                mode_label = "Edited" if reference_tuple else "Studio"
+                caption_text = f"🎨 {mode_label} ({ratio}): {payload.prompt[:200]}"
                 try:
-                    await bot.send_photo(
-                        chat_id,
-                        raw_bytes,
-                        caption=f"🎨 Studio ({ratio}): {payload.prompt[:200]}",
-                    )
+                    if payload.send_as_file:
+                        await bot.send_document(
+                            chat_id,
+                            (filename, raw_bytes),
+                            caption=caption_text,
+                        )
+                    else:
+                        await bot.send_photo(
+                            chat_id,
+                            raw_bytes,
+                            caption=caption_text,
+                        )
                     sent_to_chat = True
                 except Exception as send_err:
                     logger.warning(
-                        f"Studio send_photo failed for {chat_id}: {send_err}"
+                        f"Studio image send failed for {chat_id} (as_file={payload.send_as_file}): {send_err}"
                     )
 
         b64 = base64.b64encode(raw_bytes).decode("ascii")
         return {
             "ok": True,
             "mime_type": mime_type,
+            "filename": filename,
             "image_data_url": f"data:{mime_type};base64,{b64}",
             "sent_to_chat": sent_to_chat,
+            "sent_as_file": bool(sent_to_chat and payload.send_as_file),
         }
     finally:
         if os.path.exists(file_path):

@@ -1116,15 +1116,26 @@ async def _finalize_interaction_and_send_response(
     logger.debug(f"Finalizing: image_file_to_send = {image_file_to_send}")
     if image_file_to_send and image_file_to_send.get("file_path"):
         image_path = image_file_to_send["file_path"]
+        send_as_file = get_chat_preferences(chat_id)["send_images_as_file"]
         try:
-            logger.info(f"Attempting to send image file: {image_path}")
+            logger.info(
+                f"Attempting to send image file: {image_path} (as_file={send_as_file})"
+            )
             with open(image_path, "rb") as image_f:
-                await bot_instance.send_photo(
-                    chat_id,
-                    image_f,
-                    caption="Here's the image:",
-                    message_thread_id=thread_id,
-                )
+                if send_as_file:
+                    await bot_instance.send_document(
+                        chat_id,
+                        (os.path.basename(image_path), image_f),
+                        caption="Here's your high-quality image:",
+                        message_thread_id=thread_id,
+                    )
+                else:
+                    await bot_instance.send_photo(
+                        chat_id,
+                        image_f,
+                        caption="Here's the image:",
+                        message_thread_id=thread_id,
+                    )
             logger.info(f"Successfully sent image for {chat_id}")
             try:
                 os.remove(image_path)

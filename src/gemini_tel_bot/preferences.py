@@ -67,6 +67,7 @@ class ChatPreferences(TypedDict):
     image_aspect_ratio: str
     custom_system_prompt: str
     rich_messages_enabled: bool
+    send_images_as_file: bool
 
 
 _PREFS_FILE = os.getenv(
@@ -85,6 +86,7 @@ def _default_prefs() -> ChatPreferences:
         "image_aspect_ratio": "1:1",
         "custom_system_prompt": "",
         "rich_messages_enabled": ENABLE_RICH_MESSAGES,
+        "send_images_as_file": False,
     }
 
 
@@ -117,6 +119,8 @@ def _load_prefs_from_disk() -> None:
                     base["custom_system_prompt"] = v["custom_system_prompt"][:1500]
                 if isinstance(v.get("rich_messages_enabled"), bool):
                     base["rich_messages_enabled"] = v["rich_messages_enabled"]
+                if isinstance(v.get("send_images_as_file"), bool):
+                    base["send_images_as_file"] = v["send_images_as_file"]
                 _prefs_cache[cid] = base
         logger.info(
             f"Loaded preferences for {len(_prefs_cache)} chats from {_PREFS_FILE}."
@@ -152,6 +156,7 @@ def update_chat_preferences(
     image_aspect_ratio: str | None = None,
     custom_system_prompt: str | None = None,
     rich_messages_enabled: bool | None = None,
+    send_images_as_file: bool | None = None,
 ) -> ChatPreferences:
     """Updates one or more preferences for chat_id and persists to disk."""
     _load_prefs_from_disk()
@@ -169,6 +174,8 @@ def update_chat_preferences(
         prefs["custom_system_prompt"] = custom_system_prompt.strip()[:1500]
     if rich_messages_enabled is not None:
         prefs["rich_messages_enabled"] = bool(rich_messages_enabled)
+    if send_images_as_file is not None:
+        prefs["send_images_as_file"] = bool(send_images_as_file)
 
     _save_prefs_to_disk()
     return dict(prefs)  # type: ignore[return-value]
