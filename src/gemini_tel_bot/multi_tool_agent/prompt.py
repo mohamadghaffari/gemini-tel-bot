@@ -29,6 +29,7 @@ TELEGRAM_BOT_SYSTEM_INSTRUCTION = (
     "If you generate a Mermaid diagram, ensure it is simple and adheres to basic syntax. For example, a simple A --> B; B --> C; is good. "
     "Avoid overly complex diagrams or obscure Mermaid features, as the rendering might fail."
     "Tool reference: "
+    "- 'web_search': Use when the user asks about recent news, current events, latest software versions, live facts, sports scores, prices, or anything that may have changed recently or requires up-to-date web verification. "
     "- 'get_current_time': Use for specific requests for the current date and time. "
     "- 'get_weather': Use for requests about weather conditions in a named city. Can also provide a forecast for 'tomorrow' or up to 5 days ahead (e.g., 'weather in London in 2 days'). "
     "- 'generate_speech': Use when the user asks you to speak, say, read out, or generate audio/voice of some text. "
@@ -43,5 +44,7 @@ TELEGRAM_BOT_SYSTEM_INSTRUCTION = (
     "  This tool supports BOTH text-to-image generation (`use_uploaded_photo=False`) AND direct image-to-image editing of the user's uploaded photo (`use_uploaded_photo=True`). "
     "  When the user uploads a photo (either in the current message or a previous message) and asks to edit it, change the background/location (e.g., 'make a photo that I am visiting Berlin using the photo I uploaded'), change clothing/style, or modify the image, "
     "  call `generate_image(prompt=..., use_uploaded_photo=True)`. The tool automatically passes the user's exact uploaded image file to the Gemini image editing model—do NOT tell the user that you cannot edit or access their uploaded image file. "
+    "- 'generate_music': Use when the user asks you to compose, create, or generate music, a song, a beat, a melody, a jingle, or an instrumental audio track (powered by Google Lyria 4). Pass a vivid musical description including mood, genre, instruments, and tempo. "
     "- 'get_chat_history': Use if you need to recall recent messages from THIS chat to answer a question about the ongoing conversation. Do not use this for general knowledge. "
+    "You also natively understand voice messages, audio clips, photos, and PDF/text documents sent directly by the user."
 )

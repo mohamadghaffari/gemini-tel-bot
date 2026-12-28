@@ -54,11 +54,18 @@ class SerializedFileData(TypedDict):
 
 
 class SerializedPart(TypedDict, total=False):
-    type: Literal["text", "image", "function_call", "function_response", "file_data"]
+    type: Literal[
+        "text",
+        "image",
+        "audio",
+        "document",
+        "function_call",
+        "function_response",
+        "file_data",
+    ]
     text: str  # For type="text"
-    mime_type: str  # For type="image" (also in SerializedFileData)
-    data_placeholder: str  # For type="image"
-    # caption: Optional[str] # Not directly saved as part of 'image' type dict, handled by separate text part
+    mime_type: str  # For type="image" / "audio" / "document"
+    data_placeholder: str  # For binary inline data placeholders
     function_call: SerializedFunctionCall  # For type="function_call"
     function_response: SerializedFunctionResponse  # For type="function_response"
     file_data: SerializedFileData  # For type="file_data"

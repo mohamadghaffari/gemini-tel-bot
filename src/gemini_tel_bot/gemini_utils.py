@@ -13,7 +13,10 @@ from .custom_types import ModelInfo, UserSettings
 logger = logging.getLogger(__name__)
 
 COMMON_MODELS_TO_SHOW = [
-    "gemini-4-argon",
+    "gemini-4-neon",
+    "gemini-4-helium",
+    "gemini-4-hydrogen",
+    "gemini-4-carbon",
     "gemini-3.8-flash",
     "gemini-3.7-flash",
     "gemini-3.6-flash",
@@ -21,7 +24,6 @@ COMMON_MODELS_TO_SHOW = [
     "gemini-3.5-flash-lite",
     "gemini-3.1-pro-preview",
     "gemini-3.1-flash-lite",
-    "gemini-3.1-flash-lite-preview",
     "gemini-3-flash-preview",
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
@@ -30,12 +32,17 @@ COMMON_MODELS_TO_SHOW = [
     "gemma-4-26b-a4b-it",
 ]
 
+MODEL_PRIORITY_ORDER: dict[str, int] = {
+    name: idx for idx, name in enumerate(COMMON_MODELS_TO_SHOW)
+}
+
 EXCLUDED_MODEL_SUBSTRINGS = (
     "embedding",
     "aqa",
     "tts",
     "image",
     "imagen",
+    "nano-banana",
     "transcribe",
     "robotics",
     "computer-use",
@@ -44,16 +51,30 @@ EXCLUDED_MODEL_SUBSTRINGS = (
     "lyria",
     "veo",
     "vision",
+    "omni",
+    "decision",
+    "antigravity",
+    "deep-research",
+    "genie",
 )
+
+DUPLICATE_ALIAS_MODELS = frozenset({"gemini-helium"})
 
 RETIRED_MODEL_PREFIXES = (
     "gemini-1.0",
     "gemini-1.5",
     "gemini-2.0",
     "gemini-2.5",
+    "gemini-4-argon",
     "gemini-pro-vision",
     "gemma-3-",
 )
+
+
+def model_supports_thinking(model_name: str) -> bool:
+    """Returns True if the model supports ThinkingConfig thinking levels."""
+    base_name = model_name.replace("models/", "").strip().lower()
+    return base_name.startswith(("gemini-4", "gemini-3", "gemini-flash", "gemini-pro"))
 
 
 def normalize_or_fallback_model_name(model_name: str | None) -> str:
@@ -82,9 +103,9 @@ def _create_genai_client(api_key: str) -> genai.Client | None:
         logger.error("_create_genai_client called with an empty or None API key.")
         return None
     try:
-        client = genai.Client(api_key=api_key)
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         logger.info(
-            f"Successfully created genai.Client with API key ending ...{api_key[-4:] if len(api_key) > 3 else '****'}"
+            f"Successfully created genai.Client (v1beta) with API key ending ...{api_key[-4:] if len(api_key) > 3 else '****'}"
         )
         return client
     except (PermissionDenied, APICoreClientError) as e:
@@ -185,7 +206,10 @@ async def fetch_available_models_for_user(
             lower_name = base_model_name.lower()
 
             is_tuned = model_name.startswith("tunedModels/")
-            is_excluded = any(sub in lower_name for sub in EXCLUDED_MODEL_SUBSTRINGS)
+            is_excluded = (
+                any(sub in lower_name for sub in EXCLUDED_MODEL_SUBSTRINGS)
+                or lower_name in DUPLICATE_ALIAS_MODELS
+            )
             is_retired = any(
                 base_model_name.startswith(prefix) for prefix in RETIRED_MODEL_PREFIXES
             )
@@ -234,12 +258,12 @@ async def fetch_available_models_for_user(
                 f"No models matched filter from {len(models_list_raw)} raw models ({raw_names[:10]}). Using fallback curated list."
             )
             for fallback_name in [
+                "gemini-4-neon",
+                "gemini-4-helium",
+                "gemini-4-hydrogen",
+                "gemini-4-carbon",
                 "gemini-3.8-flash",
-                "gemini-3.7-flash",
-                "gemini-3.5-flash",
                 "gemini-3.1-pro-preview",
-                "gemini-3-flash-preview",
-                "gemini-4-argon",
                 "gemini-flash-latest",
                 "gemini-pro-latest",
             ]:
@@ -253,7 +277,12 @@ async def fetch_available_models_for_user(
                     }
                 )
 
-        generative_models_info.sort(key=lambda x: x["name"])
+        generative_models_info.sort(
+            key=lambda x: (
+                MODEL_PRIORITY_ORDER.get(x["name"].split("/")[-1], 999),
+                x["name"],
+            )
+        )
 
         end_time = time() - start_time
         logger.info(

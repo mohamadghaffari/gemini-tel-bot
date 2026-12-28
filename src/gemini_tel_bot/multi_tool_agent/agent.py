@@ -3,11 +3,17 @@ from typing import Any
 
 from google.adk.agents import Agent
 from google.adk.models.google_llm import Gemini
+from google.adk.planners import BuiltInPlanner
+from google.adk.tools import google_search
+from google.adk.tools.agent_tool import AgentTool
+from google.genai import types as genai_types
 
-from ..config import DEFAULT_MODEL_NAME, GOOGLE_API_KEY
+from ..config import DEFAULT_MODEL_NAME, ENABLE_WEB_SEARCH, GOOGLE_API_KEY
+from ..gemini_utils import model_supports_thinking
 from .prompt import TELEGRAM_BOT_SYSTEM_INSTRUCTION
 from .tools import (
     generate_image_impl,
+    generate_music_impl,
     generate_speech_impl,
     get_chat_history_impl,
     get_current_time,
@@ -15,6 +21,32 @@ from .tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+VALID_THINKING_LEVELS: tuple[str, ...] = ("auto", "minimal", "low", "medium", "high")
+
+_THINKING_LEVEL_MAP: dict[str, genai_types.ThinkingLevel] = {
+    "minimal": genai_types.ThinkingLevel.MINIMAL,
+    "low": genai_types.ThinkingLevel.LOW,
+    "medium": genai_types.ThinkingLevel.MEDIUM,
+    "high": genai_types.ThinkingLevel.HIGH,
+}
+
+_chat_thinking_levels: dict[int, str] = {}
+
+
+def get_chat_thinking_level(chat_id: int) -> str:
+    """Returns the configured thinking level for a chat ('auto', 'minimal', 'low', 'medium', 'high')."""
+    return _chat_thinking_levels.get(chat_id, "auto")
+
+
+def set_chat_thinking_level(chat_id: int, level: str) -> str:
+    """Sets the thinking level for a chat and returns the normalized value."""
+    normalized = level.strip().lower()
+    if normalized not in VALID_THINKING_LEVELS:
+        normalized = "auto"
+    _chat_thinking_levels[chat_id] = normalized
+    logger.info(f"Set thinking level for chat_id {chat_id} to '{normalized}'.")
+    return normalized
 
 
 class TelegramBotAgent:
@@ -24,10 +56,14 @@ class TelegramBotAgent:
         chat_id: int,
         model_name: str = DEFAULT_MODEL_NAME,
         api_key: str | None = None,
+        thinking_level: str = "auto",
     ):
         self.chat_id = chat_id
         self.raw_model_name = model_name
         self.current_model_name = model_name.replace("models/", "")
+        self.thinking_level = (
+            thinking_level if thinking_level in VALID_THINKING_LEVELS else "auto"
+        )
         self.effective_google_api_key = (
             api_key if api_key is not None else GOOGLE_API_KEY
         )
@@ -48,36 +84,82 @@ class TelegramBotAgent:
             api_key_source_log = "None (resolved to no key)"
 
         logger.info(
-            f"Initializing TelegramBotAgent instance for chat_id: {self.chat_id} with model_name: {self.current_model_name} (raw: {self.raw_model_name}). "
+            f"Initializing TelegramBotAgent instance for chat_id: {self.chat_id} with model_name: {self.current_model_name} "
+            f"(raw: {self.raw_model_name}, thinking: {self.thinking_level}). "
             f"API key source for ADK Agent's LLM: {api_key_source_log}."
         )
 
-        if not self.effective_google_api_key:
+        self.gemini_llm_for_adk = self._build_gemini_llm(
+            self.current_model_name, self.effective_google_api_key
+        )
+        self._tools = self._create_tool_list()
+        planner = self._build_planner(self.current_model_name, self.thinking_level)
+
+        self.root_agent = Agent(
+            name=f"TelegramBotAgent_Chat{self.chat_id}",
+            description="A conversational AI assistant for Telegram chats that can search the web, get time/weather, recall chat history, generate speech, compose music, and create or edit images.",
+            model=self.gemini_llm_for_adk,
+            tools=self._tools,
+            planner=planner,
+            instruction=TELEGRAM_BOT_SYSTEM_INSTRUCTION,
+        )
+        logger.info(
+            f"Instance ADK Root Agent '{self.root_agent.name}' initialized with Gemini LLM instance "
+            f"(model: {self.gemini_llm_for_adk.model if hasattr(self.gemini_llm_for_adk, 'model') else 'N/A'}, "
+            f"thinking: {self.thinking_level}) and {len(self.root_agent.tools)} tools."
+        )
+
+    def _build_gemini_llm(self, model_name: str, api_key: str | None) -> Gemini:
+        if not api_key:
             logger.warning(
                 f"No API key explicitly available for TelegramBotAgent instance (chat {self.chat_id}). "
                 "Gemini LLM will use its default client initialization."
             )
-            self.gemini_llm_for_adk = Gemini(model=self.current_model_name)
-        else:
-            self.gemini_llm_for_adk = Gemini(
-                model=self.current_model_name,
-                client_kwargs={"api_key": self.effective_google_api_key},
-            )
-            logger.info(
-                f"TelegramBotAgent instance for chat {self.chat_id} will use Gemini LLM configured with API key ending ...{self.effective_google_api_key[-4:] if self.effective_google_api_key and len(self.effective_google_api_key) > 3 else 'N/A'}."
-            )
-
-        self._tools = self._create_tool_list()
-
-        self.root_agent = Agent(
-            name=f"TelegramBotAgent_Chat{self.chat_id}",
-            description="A conversational AI assistant for Telegram chats that can use tools for specific tasks like getting time, weather, chat history, generating speech, or creating images.",
-            model=self.gemini_llm_for_adk,
-            tools=self._tools,
-            instruction=TELEGRAM_BOT_SYSTEM_INSTRUCTION,
-        )
+            return Gemini(model=model_name)
         logger.info(
-            f"Instance ADK Root Agent '{self.root_agent.name}' initialized with Gemini LLM instance (model: {self.gemini_llm_for_adk.model if hasattr(self.gemini_llm_for_adk, 'model') else 'N/A'}) and {len(self.root_agent.tools)} tools."
+            f"TelegramBotAgent instance for chat {self.chat_id} will use Gemini LLM ({model_name}) "
+            f"configured with API key ending ...{api_key[-4:] if len(api_key) > 3 else 'N/A'}."
+        )
+        return Gemini(model=model_name, client_kwargs={"api_key": api_key})
+
+    def _build_planner(
+        self, model_name: str, thinking_level: str
+    ) -> BuiltInPlanner | None:
+        if thinking_level == "auto" or not model_supports_thinking(model_name):
+            return None
+        level_enum = _THINKING_LEVEL_MAP.get(thinking_level)
+        if level_enum is None:
+            return None
+        return BuiltInPlanner(
+            thinking_config=genai_types.ThinkingConfig(thinking_level=level_enum)
+        )
+
+    def _create_web_search_agent(self) -> Agent:
+        """Creates a dedicated ADK sub-agent equipped with Google Search grounding."""
+        search_model_name = (
+            self.current_model_name
+            if self.current_model_name.lower().startswith("gemini-")
+            else DEFAULT_MODEL_NAME.replace("models/", "")
+        )
+        search_llm = (
+            self.gemini_llm_for_adk
+            if search_model_name == self.current_model_name
+            else self._build_gemini_llm(
+                search_model_name, self.effective_google_api_key
+            )
+        )
+        return Agent(
+            name="web_search",
+            model=search_llm,
+            description=(
+                "Searches the live web via Google Search for up-to-date facts, news, "
+                "current versions, prices, events, and authoritative references."
+            ),
+            instruction=(
+                "Use Google Search to answer the user's request accurately with up-to-date information. "
+                "Be concise and include key dates, numbers, or source names/URLs when helpful."
+            ),
+            tools=[google_search],
         )
 
     # --- Wrapper Methods for Tools ---
@@ -123,66 +205,86 @@ class TelegramBotAgent:
             use_uploaded_photo=use_uploaded_photo,
         )
 
-    def _create_tool_list(self) -> list[Any]:
-        """Helper to create the list of tools, using wrapper methods."""
+    async def generate_music(self, prompt: str) -> dict[str, Any]:
+        """Composes and generates a music track or audio clip from a text prompt using Google's Lyria model.
 
-        tools_list = [
+        Args:
+            prompt (str): Description of the music genre, mood, instruments, tempo, or style to compose.
+        """
+        if self.effective_google_api_key is None:
+            logger.error(
+                f"Cannot generate music for chat {self.chat_id}: effective_google_api_key is None."
+            )
+            return {
+                "status": "error",
+                "message": "API key not available for music generation.",
+            }
+        return await generate_music_impl(
+            prompt=prompt, api_key_for_tool=self.effective_google_api_key
+        )
+
+    def _create_tool_list(self) -> list[Any]:
+        """Helper to create the list of tools, using wrapper methods and ADK AgentTools."""
+        tools_list: list[Any] = [
             get_current_time,
             self.get_chat_history,
             get_weather,
             self.generate_speech,
             self.generate_image,
+            self.generate_music,
         ]
+        if ENABLE_WEB_SEARCH:
+            tools_list.append(AgentTool(agent=self._create_web_search_agent()))
         return tools_list
 
-    def update_model(self, new_model_name: str, new_api_key: str | None) -> bool:
+    def update_model(
+        self,
+        new_model_name: str,
+        new_api_key: str | None,
+        new_thinking_level: str | None = None,
+    ) -> bool:
         try:
             processed_new_model_name = new_model_name.replace("models/", "")
             new_effective_api_key = (
                 new_api_key if new_api_key is not None else GOOGLE_API_KEY
             )
+            resolved_thinking = (
+                new_thinking_level
+                if new_thinking_level in VALID_THINKING_LEVELS
+                else self.thinking_level
+            )
 
             logger.info(
                 f"Attempting to update agent instance {self.root_agent.name}: "
-                f"new model_name='{processed_new_model_name}' (raw: {new_model_name}), "
+                f"new model_name='{processed_new_model_name}' (raw: {new_model_name}, thinking: {resolved_thinking}), "
                 f"new API key source='{'user-provided' if new_api_key else ('bot-default' if GOOGLE_API_KEY else 'None')}'."
             )
 
-            new_gemini_llm_instance_for_adk: Gemini
-            if not new_effective_api_key:
-                logger.warning(
-                    f"No API key explicitly available for updating agent instance {self.root_agent.name}. "
-                    "Gemini LLM will use its default client initialization."
-                )
-                new_gemini_llm_instance_for_adk = Gemini(model=processed_new_model_name)
-            else:
-                new_gemini_llm_instance_for_adk = Gemini(
-                    model=processed_new_model_name,
-                    client_kwargs={"api_key": new_effective_api_key},
-                )
-                logger.info(
-                    f"Update for agent instance {self.root_agent.name}: New Gemini LLM will use client_kwargs "
-                    f"with API key ending ...{new_effective_api_key[-4:] if new_effective_api_key and len(new_effective_api_key) > 3 else 'N/A'}."
-                )
+            new_gemini_llm_instance_for_adk = self._build_gemini_llm(
+                processed_new_model_name, new_effective_api_key
+            )
 
             self.current_model_name = processed_new_model_name
             self.raw_model_name = new_model_name
             self.effective_google_api_key = new_effective_api_key
+            self.thinking_level = resolved_thinking
             self.gemini_llm_for_adk = new_gemini_llm_instance_for_adk
 
             self._tools = self._create_tool_list()
+            planner = self._build_planner(self.current_model_name, self.thinking_level)
 
             self.root_agent = Agent(
                 name=self.root_agent.name,
                 description=self.root_agent.description,
                 model=self.gemini_llm_for_adk,
                 tools=self._tools,
+                planner=planner,
                 instruction=TELEGRAM_BOT_SYSTEM_INSTRUCTION,
             )
 
             logger.info(
                 f"Successfully updated agent instance {self.root_agent.name} to model '{self.current_model_name}' "
-                f"using API key ending ...{self.effective_google_api_key[-4:] if self.effective_google_api_key and len(self.effective_google_api_key) > 3 else 'N/A'} for its LLM client."
+                f"(thinking: {self.thinking_level})."
             )
             return True
         except Exception as e:
@@ -193,11 +295,14 @@ class TelegramBotAgent:
             return False
 
 
-_agent_instances_cache: dict[tuple[int, str, str | None], TelegramBotAgent] = {}
+_agent_instances_cache: dict[tuple[int, str, str | None, str], TelegramBotAgent] = {}
 
 
 def get_or_create_agent(
-    chat_id: int, model_name: str, api_key: str | None
+    chat_id: int,
+    model_name: str,
+    api_key: str | None,
+    thinking_level: str | None = None,
 ) -> TelegramBotAgent | None:
     """
     Retrieves an existing TelegramBotAgent instance or creates a new one.
@@ -205,7 +310,12 @@ def get_or_create_agent(
     global _agent_instances_cache
 
     normalized_model_name = model_name.replace("models/", "")
-    agent_cache_key = (chat_id, normalized_model_name, api_key)
+    effective_thinking = (
+        thinking_level
+        if thinking_level in VALID_THINKING_LEVELS
+        else get_chat_thinking_level(chat_id)
+    )
+    agent_cache_key = (chat_id, normalized_model_name, api_key, effective_thinking)
 
     if agent_cache_key in _agent_instances_cache:
         agent_instance = _agent_instances_cache[agent_cache_key]
@@ -215,25 +325,19 @@ def get_or_create_agent(
         if (
             agent_instance.current_model_name != normalized_model_name
             or agent_instance.effective_google_api_key != new_request_effective_api_key
+            or agent_instance.thinking_level != effective_thinking
         ):
             logger.warning(
-                f"Cached TelegramBotAgent instance found for key {agent_cache_key} but with internal configuration mismatch. "
-                f"Attempting to update the agent instance. Cached model: {agent_instance.current_model_name}, New: {normalized_model_name}. "
-                f"Cached API key ends: ...{agent_instance.effective_google_api_key[-4:] if agent_instance.effective_google_api_key else 'N/A'}, "
-                f"New effective API key ends: ...{new_request_effective_api_key[-4:] if new_request_effective_api_key else 'N/A'}."
+                f"Cached TelegramBotAgent instance mismatch for key {agent_cache_key}. Updating instance."
             )
-            if not agent_instance.update_model(model_name, api_key):
+            if not agent_instance.update_model(
+                model_name, api_key, new_thinking_level=effective_thinking
+            ):
                 logger.error(
                     f"Failed to update mismatched cached TelegramBotAgent instance {agent_instance.root_agent.name}. Removing from cache and re-creating."
                 )
-                try:
-                    del _agent_instances_cache[agent_cache_key]
-                except KeyError:
-                    pass
+                _agent_instances_cache.pop(agent_cache_key, None)
             else:
-                logger.debug(
-                    f"Reusing (after internal update due to mismatch) cached TelegramBotAgent instance for key: {agent_cache_key}"
-                )
                 return agent_instance
         else:
             logger.debug(
@@ -246,18 +350,16 @@ def get_or_create_agent(
             f"Creating new TelegramBotAgent instance for cache key: {agent_cache_key}"
         )
         agent_instance = TelegramBotAgent(
-            chat_id=chat_id, model_name=model_name, api_key=api_key
+            chat_id=chat_id,
+            model_name=model_name,
+            api_key=api_key,
+            thinking_level=effective_thinking,
         )
         _agent_instances_cache[agent_cache_key] = agent_instance
-        logger.info(
-            f"TelegramBotAgent instance for chat_id {chat_id} created successfully: model='{agent_instance.current_model_name}', "
-            f"API key for its ADK Agent's LLM ends with '...{agent_instance.effective_google_api_key[-4:] if agent_instance.effective_google_api_key and len(agent_instance.effective_google_api_key) > 3 else 'N/A'}'."
-        )
         return agent_instance
     except Exception as e:
         logger.error(
-            f"Failed to create TelegramBotAgent instance for chat_id {chat_id}, model {model_name}, "
-            f"requested_api_key '...{api_key[-4:] if api_key and len(api_key) > 3 else ('None' if api_key is None else 'BotDefaultUsed')}': {e}",
+            f"Failed to create TelegramBotAgent instance for chat_id {chat_id}, model {model_name}: {e}",
             exc_info=True,
         )
         return None

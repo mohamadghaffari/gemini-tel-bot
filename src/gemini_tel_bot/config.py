@@ -27,18 +27,30 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 
 # --- Model Configuration ---
-DEFAULT_MODEL_NAME: str = os.getenv("DEFAULT_MODEL_NAME", "gemini-3.8-flash")
-VOICE_MODEL: str = os.getenv("VOICE_MODEL", "gemini-2.5-flash-preview-tts")
+DEFAULT_MODEL_NAME: str = os.getenv("DEFAULT_MODEL_NAME", "gemini-4-helium")
+VOICE_MODEL: str = os.getenv("VOICE_MODEL", "gemini-3.8-flash-tts")
 IMAGE_GENERATION_MODEL: str = os.getenv(
-    "IMAGE_GENERATION_MODEL", "gemini-3.1-flash-image"
+    "IMAGE_GENERATION_MODEL", "gemini-nano-banana-3"
 )
+MUSIC_GENERATION_MODEL: str = os.getenv("MUSIC_GENERATION_MODEL", "lyria-4")
 
-# --- Streaming Configuration ---
+# --- Feature Flags ---
 ENABLE_STREAMING: bool = os.getenv("ENABLE_STREAMING", "true").lower() in (
     "true",
     "1",
     "yes",
 )
+ENABLE_WEB_SEARCH: bool = os.getenv("ENABLE_WEB_SEARCH", "true").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+ENABLE_REACTIONS: bool = os.getenv("ENABLE_REACTIONS", "true").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+MAX_DOCUMENT_SIZE_MB: int = int(os.getenv("MAX_DOCUMENT_SIZE_MB", "15"))
 
 MAX_HISTORY_LENGTH_TURNS: int = int(os.getenv("MAX_HISTORY_LENGTH_TURNS", "20"))
 

@@ -244,13 +244,20 @@ async def get_history_from_db(chat_id: int) -> list[HistoryTurn] | None:
                                 genai_types.Part(text=str(p_dict["text"]))
                             )
                         elif part_type == "image":
-                            # Image reconstruction for DB stored data might be simplified
-                            # The current code stores a placeholder text.
                             image_text = f"[Image: {p_dict.get('mime_type', 'image')}]"
-                            # Caption is not stored in p_dict for 'image' type, it's a separate text part.
                             reconstructed_parts.append(
                                 genai_types.Part(text=image_text)
                             )
+                        elif part_type == "audio":
+                            audio_text = f"[Audio: {p_dict.get('mime_type', 'audio')}]"
+                            reconstructed_parts.append(
+                                genai_types.Part(text=audio_text)
+                            )
+                        elif part_type == "document":
+                            doc_text = (
+                                f"[Document: {p_dict.get('mime_type', 'document')}]"
+                            )
+                            reconstructed_parts.append(genai_types.Part(text=doc_text))
                         elif part_type == "function_call" and "function_call" in p_dict:
                             fc_data = p_dict.get("function_call")
                             if isinstance(fc_data, dict):
@@ -337,15 +344,26 @@ async def save_turn_to_db(
                 hasattr(part_object, "inline_data")
                 and part_object.inline_data is not None
             ):
-                logger.debug(
-                    f"Part {i} has inline_data: mime_type='{part_object.inline_data.mime_type}'"
-                )
-                part_dict = SerializedPart(
-                    type="image",  # Assuming inline_data is for images for now
-                    mime_type=part_object.inline_data.mime_type
-                    or "image/png",  # Provide a fallback
-                    data_placeholder=f"Inline data ({part_object.inline_data.mime_type or 'unknown_mime_type'})",
-                )
+                mime = part_object.inline_data.mime_type or "application/octet-stream"
+                logger.debug(f"Part {i} has inline_data: mime_type='{mime}'")
+                if mime.startswith("image/"):
+                    part_dict = SerializedPart(
+                        type="image",
+                        mime_type=mime,
+                        data_placeholder=f"Inline image ({mime})",
+                    )
+                elif mime.startswith("audio/"):
+                    part_dict = SerializedPart(
+                        type="audio",
+                        mime_type=mime,
+                        data_placeholder=f"Inline audio ({mime})",
+                    )
+                else:
+                    part_dict = SerializedPart(
+                        type="document",
+                        mime_type=mime,
+                        data_placeholder=f"Inline document ({mime})",
+                    )
             elif (
                 hasattr(part_object, "function_response")
                 and part_object.function_response is not None

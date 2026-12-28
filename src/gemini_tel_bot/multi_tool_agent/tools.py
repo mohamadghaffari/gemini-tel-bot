@@ -12,7 +12,12 @@ from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
-from ..config import IMAGE_GENERATION_MODEL, OPEN_WEATHER_API_KEY, VOICE_MODEL
+from ..config import (
+    IMAGE_GENERATION_MODEL,
+    MUSIC_GENERATION_MODEL,
+    OPEN_WEATHER_API_KEY,
+    VOICE_MODEL,
+)
 from ..db import get_history_from_db
 from ..helpers import sanitize_filename
 
@@ -353,7 +358,9 @@ async def generate_speech_impl(
         logger.info(
             f"TTS Async: Requesting TTS from model: {qualified_tts_model_name} using API key ending ...{api_key_for_tool[-4:] if len(api_key_for_tool) > 3 else 'N/A'}"
         )
-        client = genai.Client(api_key=api_key_for_tool)
+        client = genai.Client(
+            api_key=api_key_for_tool, http_options={"api_version": "v1beta"}
+        )
         speech_generation_config = genai_types.GenerateContentConfig(
             response_modalities=["AUDIO"],
             speech_config=genai_types.SpeechConfig(
@@ -411,7 +418,9 @@ async def generate_speech_impl(
                     }
             else:
                 guessed_extension = mimetypes.guess_extension(original_mime_type)
-                if original_mime_type == "audio/mpeg" and not guessed_extension:
+                if original_mime_type in ("audio/wav", "audio/x-wav"):
+                    file_extension = ".wav"
+                elif original_mime_type == "audio/mpeg" and not guessed_extension:
                     file_extension = ".mp3"
                 elif original_mime_type == "audio/ogg" and not guessed_extension:
                     file_extension = ".ogg"
@@ -497,7 +506,9 @@ async def generate_image_impl(
         logger.info(
             f"IMAGE_TOOL: Requesting image from {image_model_name} using API key ending ...{api_key_for_tool[-4:] if len(api_key_for_tool) > 3 else 'N/A'}"
         )
-        client = genai.Client(api_key=api_key_for_tool)
+        client = genai.Client(
+            api_key=api_key_for_tool, http_options={"api_version": "v1beta"}
+        )
 
         image_bytes: bytes | None = None
         mime_type: str = "image/png"
@@ -523,9 +534,9 @@ async def generate_image_impl(
                 image_bytes = result.generated_images[0].image.image_bytes
                 mime_type = "image/jpeg"
         else:
-            # Gemini native image generation & editing models (e.g., gemini-3.1-flash-image, gemini-2.5-flash-image, gemini-3-pro-image)
+            # Gemini native image generation & editing models (e.g., gemini-nano-banana-3, gemini-3.1-flash-image, gemini-3-pro-image)
             effective_model = (
-                "gemini-3.1-flash-image"
+                "gemini-nano-banana-3"
                 if "imagen" in image_model_name.lower()
                 else image_model_name
             )
@@ -616,4 +627,113 @@ async def generate_image_impl(
                 ),
                 "full_message": full_error_message,
             },
+        }
+
+
+async def generate_music_impl(prompt: str, api_key_for_tool: str) -> dict[str, Any]:
+    """Generates a music track or audio clip using Google's Lyria model."""
+    logger.info(f"Tool: generate_music_impl called for prompt: '{prompt[:100]}...'")
+    if not prompt.strip():
+        return {
+            "status": "error",
+            "message": "Music generation prompt cannot be empty.",
+        }
+
+    if not api_key_for_tool:
+        logger.error("Music Tool: No API key provided to generate_music_impl.")
+        return {
+            "status": "error",
+            "message": "Music generation service not configured: No API key provided.",
+        }
+
+    try:
+        music_model_name = MUSIC_GENERATION_MODEL
+        logger.info(
+            f"MUSIC_TOOL: Requesting music from {music_model_name} using API key ending ...{api_key_for_tool[-4:] if len(api_key_for_tool) > 3 else 'N/A'}"
+        )
+        client = genai.Client(
+            api_key=api_key_for_tool, http_options={"api_version": "v1beta"}
+        )
+        gen_config = genai_types.GenerateContentConfig(
+            response_modalities=["AUDIO", "TEXT"]
+        )
+        response = await client.aio.models.generate_content(
+            model=music_model_name, contents=prompt, config=gen_config
+        )
+
+        audio_bytes: bytes | None = None
+        mime_type: str = "audio/mpeg"
+        notes_parts: list[str] = []
+
+        if response.candidates and response.candidates[0].content:
+            for part in response.candidates[0].content.parts or []:
+                if part.inline_data and part.inline_data.data and audio_bytes is None:
+                    audio_bytes = part.inline_data.data
+                    mime_type = part.inline_data.mime_type or "audio/mpeg"
+                elif hasattr(part, "text") and part.text:
+                    notes_parts.append(part.text.strip())
+
+        if (
+            not audio_bytes
+            and response.prompt_feedback
+            and response.prompt_feedback.block_reason
+        ):
+            reason = (
+                response.prompt_feedback.block_reason_message
+                or response.prompt_feedback.block_reason
+            )
+            return {
+                "status": "error",
+                "message": f"Could not generate music due to safety filters: {reason}",
+            }
+
+        if not audio_bytes:
+            logger.warning("Music Tool: Model did not return audio data.")
+            return {
+                "status": "error",
+                "message": "Music generation failed: Model did not return audio data.",
+            }
+
+        description_text = "\n".join(notes_parts).strip()
+        track_title = "Gemini Lyria Track"
+        for line in description_text.splitlines():
+            clean_line = line.lstrip("#").strip()
+            if clean_line:
+                track_title = clean_line[:60]
+                break
+
+        ext = ".mp3"
+        if "wav" in mime_type.lower():
+            ext = ".wav"
+        elif "ogg" in mime_type.lower():
+            ext = ".ogg"
+
+        base_name = sanitize_filename(track_title or prompt, max_length=30)
+        filename = f"{base_name}_{int(time.time() * 1000)}{ext}"
+        file_path = os.path.join(tempfile.gettempdir(), filename)
+        with open(file_path, "wb") as f:
+            f.write(audio_bytes)
+
+        logger.info(
+            f"Music Tool: Saved generated track '{track_title}' ({len(audio_bytes)} bytes, {mime_type}) to {file_path}."
+        )
+        return {
+            "status": "success",
+            "file_path": file_path,
+            "mime_type": mime_type,
+            "title": track_title,
+            "description": description_text[:300],
+        }
+
+    except Exception as e_music:
+        logger.error(f"Music Tool Error: {e_music}", exc_info=True)
+        err_code = getattr(e_music, "code", "N/A")
+        msg = (
+            str(e_music.message)[:150]
+            if hasattr(e_music, "message") and e_music.message
+            else str(e_music)[:150]
+        )
+        return {
+            "status": "error",
+            "message": f"Music generation API Error ({err_code}) - {msg}",
         }
