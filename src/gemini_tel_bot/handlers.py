@@ -20,7 +20,11 @@ from .db import (
     get_user_settings_from_db,
     save_user_settings_to_db,
 )
-from .gemini_utils import fetch_available_models_for_user
+from .gemini_utils import (
+    MODEL_DISPLAY_METADATA,
+    fetch_available_models_for_user,
+    normalize_or_fallback_model_name,
+)
 from .helpers import (
     check_ai_client,
     check_db_and_settings,
@@ -50,14 +54,7 @@ CALLBACK_SET_MODEL_PREFIX = "set_model:"
 CALLBACK_SET_THINKING_PREFIX = "set_thinking:"
 
 _MODEL_BADGES: dict[str, str] = {
-    "gemini-4-neon": "🧠",
-    "gemini-4-helium": "⚡",
-    "gemini-4-hydrogen": "💨",
-    "gemini-4-carbon": "⚖️",
-    "gemini-3.8-flash": "✨",
-    "gemini-3.1-pro-preview": "💎",
-    "gemma-4-31b-it": "🔓",
-    "gemma-4-26b-a4b-it": "🔓",
+    name: meta["emoji"] for name, meta in MODEL_DISPLAY_METADATA.items()
 }
 
 _THINKING_LABELS: dict[str, str] = {
@@ -548,12 +545,15 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
 
         # Create 2-column inline keyboard markup with badges and current-model checkmark
         current_selected_base = (
-            user_settings.get("selected_model", DEFAULT_MODEL_NAME)
+            normalize_or_fallback_model_name(
+                user_settings.get("selected_model", DEFAULT_MODEL_NAME)
+            )
             .replace("models/", "")
             .strip()
         )
         markup = telebot_types.InlineKeyboardMarkup(row_width=2)
         buttons: list[telebot_types.InlineKeyboardButton] = []
+        legend_lines: list[str] = []
         for model_info in models_info_list:
             model_name = model_info.get("name")
             if not model_name:
@@ -561,7 +561,9 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
 
             callback_data = f"{CALLBACK_SET_MODEL_PREFIX}{model_name}"
             base_name = model_name.replace("models/", "")
-            badge = _MODEL_BADGES.get(base_name, "")
+            meta = MODEL_DISPLAY_METADATA.get(base_name, {})
+            badge = meta.get("emoji", _MODEL_BADGES.get(base_name, ""))
+            tier = meta.get("tier", "")
             is_active = base_name == current_selected_base
             prefix = "✅ " if is_active else (f"{badge} " if badge else "")
             button_text = f"{prefix}{base_name}"
@@ -579,6 +581,9 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                     button_text, callback_data=callback_data
                 )
             )
+            if tier:
+                marker = " ✅" if is_active else ""
+                legend_lines.append(f"{badge} `{base_name}` — {tier}{marker}")
 
         if buttons:
             markup.add(*buttons)
@@ -597,9 +602,15 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                     f"Failed to send select_model 'no valid buttons' message to {chat_id}: {e}"
                 )
         else:
+            prompt_text = "Please select a model:"
+            if legend_lines:
+                prompt_text += "\n\n" + "\n".join(legend_lines)
             try:
                 await bot_for_reply.reply_to(
-                    message, "Please select a model:", reply_markup=markup
+                    message,
+                    prompt_text,
+                    parse_mode="Markdown",
+                    reply_markup=markup,
                 )
                 logger.info(f"Sent model selection keyboard to {chat_id}.")
             except Exception as e:

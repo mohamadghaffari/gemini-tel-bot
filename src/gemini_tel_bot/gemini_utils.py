@@ -13,24 +13,46 @@ from .custom_types import ModelInfo, UserSettings
 logger = logging.getLogger(__name__)
 
 COMMON_MODELS_TO_SHOW = [
+    "gemini-4-carbon",
     "gemini-4-neon",
     "gemini-4-helium",
-    "gemini-4-hydrogen",
-    "gemini-4-carbon",
     "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
-    "gemini-3.1-pro-preview",
-    "gemini-3.1-flash-lite",
-    "gemini-3-flash-preview",
-    "gemini-flash-latest",
-    "gemini-flash-lite-latest",
-    "gemini-pro-latest",
     "gemma-4-31b-it",
-    "gemma-4-26b-a4b-it",
 ]
+
+MODEL_DISPLAY_METADATA: dict[str, dict[str, str]] = {
+    "gemini-4-carbon": {
+        "emoji": "🧠",
+        "tier": "Deepest Reasoning",
+        "description": "Flagship Gemini 4 for hardest reasoning, research, and complex coding",
+    },
+    "gemini-4-neon": {
+        "emoji": "💎",
+        "tier": "Pro & Coding",
+        "description": "High-intelligence frontier model for coding and deep analysis",
+    },
+    "gemini-4-helium": {
+        "emoji": "⚡",
+        "tier": "Default Workhorse",
+        "description": "Fast, balanced Gemini 4 everyday driver with full multimodal & tools",
+    },
+    "gemini-3.8-flash": {
+        "emoji": "✨",
+        "tier": "Fast Flash",
+        "description": "Smartest Flash model — fast, capable, and half the cost of Helium",
+    },
+    "gemini-3.5-flash-lite": {
+        "emoji": "💨",
+        "tier": "Budget Lite",
+        "description": "Lightweight 1M-context Gemini model for quick replies and low cost",
+    },
+    "gemma-4-31b-it": {
+        "emoji": "🔓",
+        "tier": "Open · Ultra-Cheap",
+        "description": "Open-weights Gemma 4 31B — free-tier / ultra-low cost with tool support",
+    },
+}
 
 MODEL_PRIORITY_ORDER: dict[str, int] = {
     name: idx for idx, name in enumerate(COMMON_MODELS_TO_SHOW)
@@ -58,7 +80,26 @@ EXCLUDED_MODEL_SUBSTRINGS = (
     "genie",
 )
 
-DUPLICATE_ALIAS_MODELS = frozenset({"gemini-helium"})
+# Superseded or duplicate-alias models hidden from the picker and auto-migrated
+# to their modern equivalent when encountered in saved user settings.
+SUPERSEDED_MODEL_MIGRATIONS: dict[str, str] = {
+    "gemini-4-hydrogen": "gemini-4-helium",
+    "gemini-4-argon": "gemini-4-helium",
+    "gemini-helium": "gemini-4-helium",
+    "gemini-3.7-flash": "gemini-3.8-flash",
+    "gemini-3.6-flash": "gemini-3.8-flash",
+    "gemini-3.5-flash": "gemini-3.8-flash",
+    "gemini-3-flash-preview": "gemini-3.8-flash",
+    "gemini-flash-latest": "gemini-3.8-flash",
+    "gemini-3.1-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite-preview": "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest": "gemini-3.5-flash-lite",
+    "gemini-3.1-pro-preview": "gemini-4-neon",
+    "gemini-pro-latest": "gemini-4-neon",
+    "gemma-4-26b-a4b-it": "gemma-4-31b-it",
+}
+
+DUPLICATE_ALIAS_MODELS = frozenset(SUPERSEDED_MODEL_MIGRATIONS.keys())
 
 RETIRED_MODEL_PREFIXES = (
     "gemini-1.0",
@@ -78,15 +119,22 @@ def model_supports_thinking(model_name: str) -> bool:
 
 
 def normalize_or_fallback_model_name(model_name: str | None) -> str:
-    """Normalizes a model name and falls back to DEFAULT_MODEL_NAME if retired."""
+    """Normalizes a model name and migrates retired or superseded models to modern equivalents."""
     if not model_name:
         return DEFAULT_MODEL_NAME
     base_name = model_name.replace("models/", "").strip()
-    if not base_name or any(
-        base_name.startswith(prefix) for prefix in RETIRED_MODEL_PREFIXES
-    ):
+    lower_name = base_name.lower()
+    if not base_name:
+        return DEFAULT_MODEL_NAME
+    if lower_name in SUPERSEDED_MODEL_MIGRATIONS:
+        replacement = SUPERSEDED_MODEL_MIGRATIONS[lower_name]
         logger.info(
-            f"Model '{model_name}' is retired or empty; falling back to '{DEFAULT_MODEL_NAME}'."
+            f"Model '{model_name}' was superseded; migrating to '{replacement}'."
+        )
+        return replacement
+    if any(lower_name.startswith(prefix) for prefix in RETIRED_MODEL_PREFIXES):
+        logger.info(
+            f"Model '{model_name}' is retired; falling back to '{DEFAULT_MODEL_NAME}'."
         )
         return DEFAULT_MODEL_NAME
     return model_name
@@ -243,9 +291,12 @@ async def fetch_available_models_for_user(
                     f"  -> Keeping model: {model_name} (base: {base_model_name})"
                 )
 
+                meta = MODEL_DISPLAY_METADATA.get(base_model_name)
+                curated_desc = meta["description"] if meta else description
+
                 model_info: ModelInfo = {
                     "name": model_name,
-                    "description": description,
+                    "description": curated_desc,
                     "input_token_limit": getattr(m, "input_token_limit", None),
                     "output_token_limit": getattr(m, "output_token_limit", None),
                     "supported_actions": action_strings,
@@ -257,22 +308,22 @@ async def fetch_available_models_for_user(
             logger.warning(
                 f"No models matched filter from {len(models_list_raw)} raw models ({raw_names[:10]}). Using fallback curated list."
             )
-            for fallback_name in [
-                "gemini-4-neon",
-                "gemini-4-helium",
-                "gemini-4-hydrogen",
-                "gemini-4-carbon",
-                "gemini-3.8-flash",
-                "gemini-3.1-pro-preview",
-                "gemini-flash-latest",
-                "gemini-pro-latest",
-            ]:
+            for fallback_name in COMMON_MODELS_TO_SHOW:
+                meta = MODEL_DISPLAY_METADATA.get(fallback_name, {})
                 generative_models_info.append(
                     {
                         "name": f"models/{fallback_name}",
-                        "description": f"Google {fallback_name}",
-                        "input_token_limit": 1048576,
-                        "output_token_limit": 65536,
+                        "description": meta.get(
+                            "description", f"Google {fallback_name}"
+                        ),
+                        "input_token_limit": (
+                            262144 if fallback_name.startswith("gemma-") else 1048576
+                        ),
+                        "output_token_limit": (
+                            32768
+                            if fallback_name in ("gemini-4-carbon", "gemma-4-31b-it")
+                            else 65536
+                        ),
                         "supported_actions": ["generateContent"],
                     }
                 )

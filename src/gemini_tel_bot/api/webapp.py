@@ -24,7 +24,12 @@ from ..config import (
     VOICE_MODEL,
 )
 from ..db import get_user_settings_from_db, save_user_settings_to_db
-from ..gemini_utils import fetch_available_models_for_user
+from ..gemini_utils import (
+    MODEL_DISPLAY_METADATA,
+    fetch_available_models_for_user,
+    model_supports_thinking,
+    normalize_or_fallback_model_name,
+)
 from ..multi_tool_agent.tools import (
     generate_image_impl,
     generate_music_impl,
@@ -177,16 +182,22 @@ async def webapp_bootstrap(
 
     prefs = get_chat_preferences(chat_id)
     models_raw = await fetch_available_models_for_user(user_settings) or []
-    models_clean = [
-        {
-            "id": m["name"].replace("models/", ""),
-            "name": m["name"],
-            "description": m.get("description", ""),
-            "input_token_limit": m.get("input_token_limit"),
-            "output_token_limit": m.get("output_token_limit"),
-        }
-        for m in models_raw
-    ]
+    models_clean = []
+    for m in models_raw:
+        model_id = m["name"].replace("models/", "")
+        meta = MODEL_DISPLAY_METADATA.get(model_id, {})
+        models_clean.append(
+            {
+                "id": model_id,
+                "name": m["name"],
+                "emoji": meta.get("emoji", "🤖"),
+                "tier": meta.get("tier", "Gemini / Gemma"),
+                "description": m.get("description", ""),
+                "supports_thinking": model_supports_thinking(model_id),
+                "input_token_limit": m.get("input_token_limit"),
+                "output_token_limit": m.get("output_token_limit"),
+            }
+        )
 
     custom_key = user_settings.get("gemini_api_key")
     masked_key = (
@@ -195,11 +206,13 @@ async def webapp_bootstrap(
         else ("Set" if custom_key else None)
     )
 
+    normalized_selected = normalize_or_fallback_model_name(
+        user_settings.get("selected_model", DEFAULT_MODEL_NAME)
+    ).replace("models/", "")
+
     return {
         "user": user.model_dump(),
-        "selected_model": user_settings.get(
-            "selected_model", DEFAULT_MODEL_NAME
-        ).replace("models/", ""),
+        "selected_model": normalized_selected,
         "message_count": user_settings.get("message_count", 0),
         "default_key_message_limit": DEFAULT_KEY_MESSAGE_LIMIT,
         "has_custom_api_key": bool(custom_key),

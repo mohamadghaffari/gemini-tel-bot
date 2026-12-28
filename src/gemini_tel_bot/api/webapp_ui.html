@@ -682,14 +682,12 @@
     };
 
     const MODEL_BADGES = {
-      "gemini-4-neon": "🧠 Flagship",
-      "gemini-4-helium": "⚡ Fast Default",
-      "gemini-4-hydrogen": "💨 Ultra Fast",
-      "gemini-4-carbon": "⚖️ Balanced",
-      "gemini-3.8-flash": "✨ Flash 3.8",
-      "gemini-3.1-pro-preview": "💎 Pro 3.1",
-      "gemma-4-31b-it": "🔓 Open 31B",
-      "gemma-4-26b-a4b-it": "🔓 Open 26B"
+      "gemini-4-carbon": "🧠 Deepest Reasoning",
+      "gemini-4-neon": "💎 Pro & Coding",
+      "gemini-4-helium": "⚡ Default Workhorse",
+      "gemini-3.8-flash": "✨ Fast Flash",
+      "gemini-3.5-flash-lite": "💨 Budget Lite",
+      "gemma-4-31b-it": "🔓 Open · Ultra-Cheap"
     };
 
     const VOICE_META = {
@@ -763,7 +761,8 @@
         const card = document.createElement("button");
         card.type = "button";
         card.className = "model-card" + (m.id === state.selected_model ? " selected" : "");
-        const tag = MODEL_BADGES[m.id] || "Gemini / Gemma";
+        const tag = (m.emoji && m.tier) ? `${m.emoji} ${m.tier}` : (MODEL_BADGES[m.id] || "Gemini / Gemma");
+        card.title = m.description || m.id;
         card.innerHTML = `<div class="model-name">${m.id}</div><div class="model-sub">${tag}</div>`;
         card.addEventListener("click", () => {
           haptic("light");
