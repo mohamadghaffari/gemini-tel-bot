@@ -4,7 +4,15 @@ from telebot import types as telebot_types
 from telebot.async_telebot import AsyncTeleBot
 from telegramify_markdown import standardize
 
-from .config import DEFAULT_KEY_MESSAGE_LIMIT, DEFAULT_MODEL_NAME, GOOGLE_API_KEY
+from .config import (
+    DEFAULT_KEY_MESSAGE_LIMIT,
+    DEFAULT_MODEL_NAME,
+    ENABLE_WEB_SEARCH,
+    GOOGLE_API_KEY,
+    IMAGE_GENERATION_MODEL,
+    MUSIC_GENERATION_MODEL,
+    VOICE_MODEL,
+)
 from .db import (
     clear_history_in_db,
     get_supabase_client,
@@ -13,11 +21,18 @@ from .db import (
 )
 from .gemini_utils import fetch_available_models_for_user
 from .helpers import check_ai_client, check_db_and_settings, split_and_send_message
+from .multi_tool_agent.agent import (
+    VALID_THINKING_LEVELS,
+    get_chat_thinking_level,
+    set_chat_thinking_level,
+)
 from .processing import (
     clear_adk_session,
+    process_document_message,
     process_photo_message,
     process_text_message,
     process_user_message,
+    process_voice_or_audio_message,
 )
 
 user_temp_state: dict = {}
@@ -25,6 +40,26 @@ user_temp_state: dict = {}
 logger = logging.getLogger(__name__)
 
 CALLBACK_SET_MODEL_PREFIX = "set_model:"
+CALLBACK_SET_THINKING_PREFIX = "set_thinking:"
+
+_MODEL_BADGES: dict[str, str] = {
+    "gemini-4-neon": "🧠",
+    "gemini-4-helium": "⚡",
+    "gemini-4-hydrogen": "💨",
+    "gemini-4-carbon": "⚖️",
+    "gemini-3.8-flash": "✨",
+    "gemini-3.1-pro-preview": "💎",
+    "gemma-4-31b-it": "🔓",
+    "gemma-4-26b-a4b-it": "🔓",
+}
+
+_THINKING_LABELS: dict[str, str] = {
+    "auto": "🤖 Auto (Model Default)",
+    "minimal": "💨 Minimal (Fastest)",
+    "low": "⚡ Low",
+    "medium": "⚖️ Medium",
+    "high": "🧠 High (Deep Reasoning)",
+}
 
 
 def register_handlers(bot_instance: AsyncTeleBot) -> None:
@@ -46,18 +81,27 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             logger.warning(f"DB unavailable during welcome for {chat_id}.")
 
         welcome_text = (
-            "Hello! I'm a bot powered by Google Gemini...\n\n"
-            "You can chat with me by sending text or photos (with captions).\n"
-            "I remember our conversation history (up to model limits).\n\n"
+            "Hello! I'm an Agentic AI bot powered by Google Gemini 4 & Google ADK 🚀\n\n"
+            "What you can send me:\n"
+            "• 💬 Text messages & URLs (auto-fetched)\n"
+            "• 📸 Photos (ask questions or ask me to edit/transform them!)\n"
+            "• 🎙️ Voice notes & audio files\n"
+            "• 📄 PDFs & code/text documents\n\n"
+            "Built-in Agentic Tools:\n"
+            "• 🔍 Live Google Web Search\n"
+            "• 🎨 Image Generation & Photo Editing (Nano Banana 3)\n"
+            "• 🎵 Music Generation (Lyria 4)\n"
+            "• 🗣️ Native Text-to-Speech (Gemini 3.8 TTS)\n"
+            "• 🌦️ Weather Forecasts & 📊 Mermaid Diagrams\n\n"
             "Available commands:\n"
-            "/start or /help - Show this message.\n"
-            "/reset - Clear the current chat history.\n"
-            "/set_api_key - Set your personal Gemini API key.\n"
-            "/clear_api_key - Use the bot's default API key (if available).\n"
-            "/list_models - List models available with your current API key.\n"
-            "/select_model - Choose a model using buttons.\n"
-            "/current_settings - Show your active API key status and model.\n\n"
-            "Note: If you set a new API key or model, your chat history will be reset."
+            "/select_model - Choose a Gemini 4 / 3 / Gemma model\n"
+            "/thinking - Adjust AI reasoning depth (Auto / Minimal / Low / Medium / High)\n"
+            "/list_models - List all available models\n"
+            "/current_settings - Show active model, thinking level & API status\n"
+            "/reset - Clear conversation history\n"
+            "/set_api_key - Set your personal Gemini API key\n"
+            "/clear_api_key - Revert to the bot's default API key\n"
+            "/help - Show this message"
         )
         try:
             await bot_for_reply.reply_to(message, welcome_text)
@@ -359,18 +403,27 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 )
             return
 
-        # Create inline keyboard markup
-        markup = telebot_types.InlineKeyboardMarkup()
-        buttons_added = 0
+        # Create 2-column inline keyboard markup with badges and current-model checkmark
+        current_selected_base = (
+            user_settings.get("selected_model", DEFAULT_MODEL_NAME)
+            .replace("models/", "")
+            .strip()
+        )
+        markup = telebot_types.InlineKeyboardMarkup(row_width=2)
+        buttons: list[telebot_types.InlineKeyboardButton] = []
         for model_info in models_info_list:
             model_name = model_info.get("name")
             if not model_name:
                 continue
 
             callback_data = f"{CALLBACK_SET_MODEL_PREFIX}{model_name}"
-            button_text = model_name.replace("models/", "")
-            if len(button_text) > 30:
-                button_text = button_text[:27] + "..."
+            base_name = model_name.replace("models/", "")
+            badge = _MODEL_BADGES.get(base_name, "")
+            is_active = base_name == current_selected_base
+            prefix = "✅ " if is_active else (f"{badge} " if badge else "")
+            button_text = f"{prefix}{base_name}"
+            if len(button_text) > 32:
+                button_text = button_text[:29] + "..."
 
             if len(callback_data.encode("utf-8")) > 64:
                 logger.warning(
@@ -378,12 +431,15 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 )
                 continue
 
-            markup.add(
+            buttons.append(
                 telebot_types.InlineKeyboardButton(
                     button_text, callback_data=callback_data
                 )
             )
-            buttons_added += 1
+
+        if buttons:
+            markup.add(*buttons)
+        buttons_added = len(buttons)
 
         if buttons_added == 0:
             try:
@@ -564,11 +620,17 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
 
         current_model = user_settings.get("selected_model", DEFAULT_MODEL_NAME)
         current_message_count = user_settings.get("message_count", 0)
+        current_thinking = get_chat_thinking_level(chat_id)
 
         settings_text = (
             "*Your Current Settings*:\n"
             f"API Key: {api_key_status}\n"
-            f"Model: `{current_model}`\n"
+            f"Chat Model: `{current_model}`\n"
+            f"Thinking Depth: `{current_thinking}` \\(change with /thinking\\)\n"
+            f"Image Model: `{IMAGE_GENERATION_MODEL}`\n"
+            f"Music Model: `{MUSIC_GENERATION_MODEL}`\n"
+            f"Voice TTS Model: `{VOICE_MODEL}`\n"
+            f"Web Search Grounding: `{'Enabled' if ENABLE_WEB_SEARCH else 'Disabled'}`\n"
         )
 
         if custom_api_key is None and DEFAULT_KEY_MESSAGE_LIMIT > 0:
@@ -601,6 +663,60 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         except Exception as e:
             logger.error(f"Failed to send unknown command message to {chat_id}: {e}")
 
+    async def handle_thinking_command(
+        message: telebot_types.Message, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles /thinking command to configure Gemini 4 / 3 reasoning depth."""
+        chat_id = message.chat.id
+        current_level = get_chat_thinking_level(chat_id)
+        markup = telebot_types.InlineKeyboardMarkup(row_width=2)
+        buttons: list[telebot_types.InlineKeyboardButton] = []
+        for level in VALID_THINKING_LEVELS:
+            label = _THINKING_LABELS.get(level, level.title())
+            if level == current_level:
+                label = f"✅ {label}"
+            buttons.append(
+                telebot_types.InlineKeyboardButton(
+                    label, callback_data=f"{CALLBACK_SET_THINKING_PREFIX}{level}"
+                )
+            )
+        markup.add(*buttons)
+        try:
+            await bot_for_reply.reply_to(
+                message,
+                f"Select AI thinking/reasoning depth (current: {current_level}):",
+                reply_markup=markup,
+            )
+        except Exception as e:
+            logger.error(f"Failed to send /thinking keyboard to {chat_id}: {e}")
+
+    async def handle_thinking_selection_callback(
+        call: telebot_types.CallbackQuery, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles inline callback for selecting thinking depth."""
+        if call.message is None or not call.data:
+            return
+        chat_id = call.message.chat.id
+        message_id = call.message.message_id
+        requested = call.data[len(CALLBACK_SET_THINKING_PREFIX) :]
+        applied = set_chat_thinking_level(chat_id, requested)
+        try:
+            await bot_for_reply.answer_callback_query(
+                call.id, f"Thinking depth set to {applied}"
+            )
+        except Exception:
+            pass
+        try:
+            await bot_for_reply.edit_message_text(
+                f"Thinking depth set to `{applied}`\\.",
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=None,
+                parse_mode="MarkdownV2",
+            )
+        except Exception as e:
+            logger.error(f"Failed to edit /thinking message for {chat_id}: {e}")
+
     async def handle_unsupported_content(
         message: telebot_types.Message, bot_for_reply: AsyncTeleBot
     ) -> None:
@@ -611,7 +727,8 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         )
         try:
             await bot_for_reply.reply_to(
-                message, "Sorry, I can currently only process text and photos."
+                message,
+                "Sorry, I currently support text, photos, voice notes, audio files, and PDF/text documents.",
             )
         except Exception as e:
             logger.error(
@@ -699,6 +816,10 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     async def current_settings_wrapper(message: telebot_types.Message) -> None:
         await handle_current_settings(message, bot_instance)
 
+    @bot_instance.message_handler(commands=["thinking"])
+    async def thinking_wrapper(message: telebot_types.Message) -> None:
+        await handle_thinking_command(message, bot_instance)
+
     @bot_instance.message_handler(
         func=lambda message: message.text and not message.text.startswith("/"),
         content_types=["text"],
@@ -764,12 +885,28 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     async def photo_message_wrapper(message: telebot_types.Message) -> None:
         await process_user_message(message, process_photo_message, bot_instance)
 
-    # --- Callback Query Handler ---
+    @bot_instance.message_handler(content_types=["voice", "audio"])
+    async def voice_audio_message_wrapper(message: telebot_types.Message) -> None:
+        await process_user_message(
+            message, process_voice_or_audio_message, bot_instance
+        )
+
+    @bot_instance.message_handler(content_types=["document"])
+    async def document_message_wrapper(message: telebot_types.Message) -> None:
+        await process_user_message(message, process_document_message, bot_instance)
+
+    # --- Callback Query Handlers ---
     @bot_instance.callback_query_handler(
         func=lambda call: call.data.startswith(CALLBACK_SET_MODEL_PREFIX)
     )
     async def model_selection_wrapper(call: telebot_types.CallbackQuery) -> None:
         await handle_model_selection_callback(call, bot_instance)
+
+    @bot_instance.callback_query_handler(
+        func=lambda call: call.data.startswith(CALLBACK_SET_THINKING_PREFIX)
+    )
+    async def thinking_selection_wrapper(call: telebot_types.CallbackQuery) -> None:
+        await handle_thinking_selection_callback(call, bot_instance)
 
     # --- Catch-all Handler ---
     @bot_instance.message_handler(
@@ -779,10 +916,7 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         await handle_unknown_command(message, bot_instance)
 
     UNSUPPORTED_CONTENT_TYPES = [
-        "audio",
-        "document",
         "video",
-        "voice",
         "contact",
         "location",
         "venue",

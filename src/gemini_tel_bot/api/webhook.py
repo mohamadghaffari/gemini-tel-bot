@@ -10,6 +10,7 @@ from telebot.async_telebot import AsyncTeleBot
 from .. import handlers
 from ..bot import get_bot_instance
 from ..config import WEBHOOK_URL
+from ..helpers import register_bot_commands
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ async def lifespan(
         )
         _global_bot_instance = bot_instance_candidate
         _initialization_error = False
+        await register_bot_commands(_global_bot_instance)
         if WEBHOOK_URL:
             try:
                 await _global_bot_instance.set_webhook(url=WEBHOOK_URL)
@@ -112,7 +114,7 @@ async def lifespan(
 app = FastAPI(
     title="Gemini Telegram Bot Webhook",
     description="Handles incoming Telegram updates for the Gemini Telegram Bot.",
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 

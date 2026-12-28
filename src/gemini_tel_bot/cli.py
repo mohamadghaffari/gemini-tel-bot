@@ -5,6 +5,7 @@ import sys
 from . import handlers
 from .bot import get_bot_instance
 from .config import BOT_MODE
+from .helpers import register_bot_commands
 
 log_level = logging.DEBUG if BOT_MODE == "polling" else logging.INFO
 logging.basicConfig(level=log_level, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -28,6 +29,7 @@ async def main() -> None:
 
         if telegram_bot:
             handlers.register_handlers(telegram_bot)
+            await register_bot_commands(telegram_bot)
             logger.info("Bot instance created. Starting polling setup...")
             try:
                 webhook_info = await telegram_bot.get_webhook_info()

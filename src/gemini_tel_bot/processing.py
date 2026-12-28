@@ -25,6 +25,7 @@ from .config import (
     ENABLE_STREAMING,
     GOOGLE_API_KEY,
     LOADING_ANIMATION_FILE_ID,
+    MAX_DOCUMENT_SIZE_MB,
 )
 from .custom_types import AIInteractionContext, UserSettings
 from .db import get_history_from_db, save_turn_to_db
@@ -32,10 +33,16 @@ from .gemini_utils import normalize_or_fallback_model_name
 from .helpers import (
     check_db_and_settings,
     check_message_limit_and_increment,
+    send_chat_action_safe,
+    set_message_reaction_safe,
     split_and_send_message,
     stream_draft_update,
 )
-from .multi_tool_agent.agent import TelegramBotAgent, get_or_create_agent
+from .multi_tool_agent.agent import (
+    TelegramBotAgent,
+    get_chat_thinking_level,
+    get_or_create_agent,
+)
 from .multi_tool_agent.tools import clear_latest_user_photo, set_latest_user_photo
 
 logger = logging.getLogger(__name__)
@@ -106,7 +113,9 @@ async def _ensure_default_genai_client(
         logger.info(
             f"Creating/Recreating default genai.Client. New key source: {'user-provided' if api_key_to_use else 'bot-default'}. Previous client key: {prev_key_log}"
         )
-        _default_genai_client_instance = genai.Client(api_key=key_for_client_init)
+        _default_genai_client_instance = genai.Client(
+            api_key=key_for_client_init, http_options={"api_version": "v1beta"}
+        )
         _current_client_api_key_for_default_client = key_for_client_init
         logger.info(
             f"Successfully created default genai.Client with key ending ...{key_for_client_init[-4:] if key_for_client_init and len(key_for_client_init) > 3 else ''}"
@@ -459,6 +468,7 @@ async def _process_adk_events_and_get_response(
     genai_types.Content | None,
     dict[str, Any] | None,
     dict[str, Any] | None,
+    dict[str, Any] | None,
     bool,
     bool,
 ]:
@@ -470,6 +480,7 @@ async def _process_adk_events_and_get_response(
     agent_response_content_for_db: genai_types.Content | None = None
     audio_file_to_send: dict[str, Any] | None = None
     image_file_to_send: dict[str, Any] | None = None
+    music_file_to_send: dict[str, Any] | None = None
     processing_completed_successfully = False
     caption_updated_for_tool = initial_caption_updated_for_tool
 
@@ -521,17 +532,30 @@ async def _process_adk_events_and_get_response(
             continue
 
         # Handle tool call status indicators
-        if not caption_updated_for_tool and event.content and event.content.parts:
+        if event.content and event.content.parts:
             for part in event.content.parts:
                 if part.function_call:
                     tool_name = part.function_call.name
                     new_caption = None
+                    chat_action = None
                     if tool_name == "generate_speech":
-                        new_caption = "Generating audio with Text-to-Speech... 🎤"
+                        new_caption = "Generating audio with Gemini TTS... 🎤"
+                        chat_action = "record_voice"
                     elif tool_name == "generate_image":
-                        new_caption = "Creating image with Gemini... 🎨"
+                        new_caption = "Creating image with Gemini Nano Banana... 🎨"
+                        chat_action = "upload_photo"
+                    elif tool_name == "generate_music":
+                        new_caption = "Composing music with Lyria 4... 🎵"
+                        chat_action = "upload_voice"
+                    elif tool_name == "web_search":
+                        new_caption = "Searching the web with Google... 🔍"
+                        chat_action = "typing"
                     elif tool_name == "get_weather":
                         new_caption = "Fetching weather information... 🌦️"
+                        chat_action = "typing"
+
+                    if chat_action:
+                        await send_chat_action_safe(bot_instance, chat_id, chat_action)
 
                     if new_caption:
                         if use_draft_streaming and draft_id is not None:
@@ -544,7 +568,7 @@ async def _process_adk_events_and_get_response(
                             )
                             caption_updated_for_tool = True
                             break
-                        elif waiting_animation:
+                        elif waiting_animation and not caption_updated_for_tool:
                             try:
                                 await bot_instance.edit_message_caption(
                                     caption=new_caption,
@@ -557,7 +581,7 @@ async def _process_adk_events_and_get_response(
                                 logger.warning(
                                     f"Failed to edit 'Thinking...' animation caption: {e_caption}"
                                 )
-                    if caption_updated_for_tool or new_caption:
+                    if new_caption:
                         break
 
         # Handle tool responses
@@ -584,6 +608,16 @@ async def _process_adk_events_and_get_response(
                                     }
                                     logger.info(
                                         f"ADK Image tool successful for {chat_id}. File: {image_file_to_send.get('file_path')}"
+                                    )
+                                case "generate_music":
+                                    music_file_to_send = {
+                                        "file_path": response_data.get("file_path"),
+                                        "mime_type": response_data.get("mime_type"),
+                                        "title": response_data.get("title"),
+                                        "description": response_data.get("description"),
+                                    }
+                                    logger.info(
+                                        f"ADK Music tool successful for {chat_id}. File: {music_file_to_send.get('file_path')}"
                                     )
                                 case _:
                                     logger.info(
@@ -693,6 +727,7 @@ async def _process_adk_events_and_get_response(
         agent_response_content_for_db,
         audio_file_to_send,
         image_file_to_send,
+        music_file_to_send,
         processing_completed_successfully,
         caption_updated_for_tool,
     )
@@ -747,8 +782,12 @@ async def _setup_ai_interaction_context(
         await split_and_send_message(message, error_msg, bot_instance)
         return None
 
+    thinking_level = get_chat_thinking_level(chat_id)
     agent_instance: TelegramBotAgent | None = get_or_create_agent(
-        chat_id=chat_id, api_key=effective_api_key, model_name=model_for_agent
+        chat_id=chat_id,
+        api_key=effective_api_key,
+        model_name=model_for_agent,
+        thinking_level=thinking_level,
     )
     if not agent_instance:
         logger.error(f"Failed to get or create agent for chat_id {chat_id}")
@@ -807,6 +846,7 @@ async def _finalize_interaction_and_send_response(
     agent_response_content_for_db: genai_types.Content | None,
     audio_file_to_send: dict[str, Any] | None,
     image_file_to_send: dict[str, Any] | None,
+    music_file_to_send: dict[str, Any] | None = None,
 ) -> None:
     """
     Saves the agent's turn to the database and sends the response (text, audio, image) to the user.
@@ -899,6 +939,40 @@ async def _finalize_interaction_and_send_response(
                 message, "Sorry, I had trouble sending the image."
             )
 
+    logger.debug(f"Finalizing: music_file_to_send = {music_file_to_send}")
+    if music_file_to_send and music_file_to_send.get("file_path"):
+        music_path = music_file_to_send["file_path"]
+        track_title = music_file_to_send.get("title") or "Gemini Lyria Track"
+        try:
+            logger.info(f"Attempting to send music file: {music_path}")
+            with open(music_path, "rb") as music_f:
+                await bot_instance.send_audio(
+                    chat_id,
+                    music_f,
+                    title=track_title,
+                    performer="Gemini Lyria 4",
+                    caption=f"🎵 {track_title}",
+                )
+            logger.info(f"Successfully sent music track for {chat_id}")
+            try:
+                os.remove(music_path)
+                logger.info(f"Deleted temp music file: {music_path}")
+            except Exception as e_del_music:
+                logger.error(f"Error deleting temp music {music_path}: {e_del_music}")
+        except FileNotFoundError:
+            logger.error(f"Music file not found: {music_path}")
+            await bot_instance.reply_to(
+                message, "Sorry, I composed the music track but couldn't find the file."
+            )
+        except Exception as e_send_music:
+            logger.error(
+                f"Failed to send music for {chat_id}: {e_send_music}",
+                exc_info=True,
+            )
+            await bot_instance.reply_to(
+                message, "Sorry, I had trouble sending the generated music track."
+            )
+
 
 async def _handle_ai_interaction(
     message: telebot_types.Message,
@@ -927,6 +1001,7 @@ async def _handle_ai_interaction(
     agent_response_content_for_db: genai_types.Content | None = None
     audio_file_to_send: dict[str, Any] | None = None
     image_file_to_send: dict[str, Any] | None = None
+    music_file_to_send: dict[str, Any] | None = None
     processing_completed_successfully = False
     waiting_animation: telebot_types.Message | None = None
     caption_updated_for_tool: bool = False
@@ -937,6 +1012,8 @@ async def _handle_ai_interaction(
         (getattr(message, "message_id", 0) or int(time.time() * 1000)) & 0x7FFFFFFF
     ) or 1
     thread_id = getattr(message, "message_thread_id", None)
+
+    await set_message_reaction_safe(bot_instance, chat_id, message.message_id, "👀")
 
     try:
         if use_draft_streaming:
@@ -952,6 +1029,7 @@ async def _handle_ai_interaction(
                 use_draft_streaming = False
 
         if not use_draft_streaming:
+            await send_chat_action_safe(bot_instance, chat_id, "typing")
             try:
                 waiting_animation = await bot_instance.send_animation(
                     chat_id,
@@ -995,6 +1073,7 @@ async def _handle_ai_interaction(
             agent_response_content_for_db,
             audio_file_to_send,
             image_file_to_send,
+            music_file_to_send,
             processing_completed_successfully,
             caption_updated_for_tool,
         ) = await _process_adk_events_and_get_response(
@@ -1018,6 +1097,7 @@ async def _handle_ai_interaction(
             agent_response_content_for_db=agent_response_content_for_db,
             audio_file_to_send=audio_file_to_send,
             image_file_to_send=image_file_to_send,
+            music_file_to_send=music_file_to_send,
         )
 
     except (
@@ -1037,6 +1117,8 @@ async def _handle_ai_interaction(
         await _handle_ai_interaction_error(
             e, message, bot_instance, chat_id, model_for_agent
         )
+    finally:
+        await set_message_reaction_safe(bot_instance, chat_id, message.message_id, None)
 
     if waiting_animation:
         try:
@@ -1223,4 +1305,198 @@ async def process_photo_message(
             logger.error(
                 f"Failed to send error reply for photo processing to {chat_id}: {e_reply}"
             )
+        return None
+
+
+_TEXT_DOCUMENT_EXTENSIONS = frozenset(
+    {
+        ".txt",
+        ".md",
+        ".markdown",
+        ".json",
+        ".csv",
+        ".tsv",
+        ".py",
+        ".js",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".html",
+        ".htm",
+        ".css",
+        ".xml",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".sql",
+        ".sh",
+        ".bash",
+        ".log",
+        ".java",
+        ".go",
+        ".rs",
+        ".c",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".rb",
+        ".php",
+        ".swift",
+        ".kt",
+    }
+)
+
+
+async def process_voice_or_audio_message(
+    message: telebot_types.Message, bot_instance: AsyncTeleBot
+) -> list[genai_types.Part] | None:
+    """Downloads a Telegram voice note or audio file and prepares multimodal Gemini parts."""
+    chat_id = message.chat.id
+    user_caption = message.caption if message.caption else ""
+    media_obj = message.voice or message.audio
+    if not media_obj:
+        logger.warning(f"Voice/audio message for {chat_id} missing media payload.")
+        return None
+
+    max_bytes = MAX_DOCUMENT_SIZE_MB * 1024 * 1024
+    file_size = getattr(media_obj, "file_size", None) or 0
+    if file_size > max_bytes:
+        await bot_instance.reply_to(
+            message,
+            f"Sorry, that audio file is too large (max {MAX_DOCUMENT_SIZE_MB} MB).",
+        )
+        return None
+
+    try:
+        file_info = await bot_instance.get_file(media_obj.file_id)
+        if not file_info.file_path:
+            await bot_instance.reply_to(
+                message, "Sorry, I couldn't download that audio message."
+            )
+            return None
+
+        audio_bytes = await bot_instance.download_file(file_info.file_path)
+        mime_type = getattr(media_obj, "mime_type", None) or (
+            "audio/ogg" if message.voice else "audio/mpeg"
+        )
+        logger.info(
+            f"Downloaded voice/audio for {chat_id}: {len(audio_bytes)} bytes, mime={mime_type}"
+        )
+
+        parts_for_gemini: list[genai_types.Part] = []
+        if user_caption:
+            parts_for_gemini.append(genai_types.Part(text=user_caption))
+        else:
+            parts_for_gemini.append(
+                genai_types.Part(
+                    text="Listen to this voice/audio message and respond helpfully to what the user said."
+                )
+            )
+        parts_for_gemini.append(
+            genai_types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
+        )
+        return parts_for_gemini
+    except Exception as e:
+        logger.error(f"Error processing voice/audio for {chat_id}: {e}", exc_info=True)
+        try:
+            await bot_instance.reply_to(
+                message,
+                "Sorry, I encountered an error while processing your audio message.",
+            )
+        except Exception:
+            pass
+        return None
+
+
+async def process_document_message(
+    message: telebot_types.Message, bot_instance: AsyncTeleBot
+) -> list[genai_types.Part] | None:
+    """Downloads a PDF, text/code document, image, or audio file and prepares Gemini parts."""
+    chat_id = message.chat.id
+    user_caption = message.caption if message.caption else ""
+    doc = message.document
+    if not doc:
+        return None
+
+    file_name = doc.file_name or "document"
+    mime_type = (doc.mime_type or "application/octet-stream").lower()
+    ext = os.path.splitext(file_name)[1].lower()
+
+    max_bytes = MAX_DOCUMENT_SIZE_MB * 1024 * 1024
+    file_size = getattr(doc, "file_size", None) or 0
+    if file_size > max_bytes:
+        await bot_instance.reply_to(
+            message,
+            f"Sorry, `{file_name}` exceeds the {MAX_DOCUMENT_SIZE_MB} MB size limit.",
+            parse_mode="Markdown",
+        )
+        return None
+
+    is_pdf = mime_type == "application/pdf" or ext == ".pdf"
+    is_image = mime_type.startswith("image/")
+    is_audio = mime_type.startswith("audio/")
+    is_text = mime_type.startswith("text/") or ext in _TEXT_DOCUMENT_EXTENSIONS
+
+    if not (is_pdf or is_image or is_audio or is_text):
+        await bot_instance.reply_to(
+            message,
+            f"Sorry, I don't support `{mime_type}` files yet. You can send PDFs, text/code files, images, or audio files!",
+            parse_mode="Markdown",
+        )
+        return None
+
+    try:
+        file_info = await bot_instance.get_file(doc.file_id)
+        if not file_info.file_path:
+            await bot_instance.reply_to(
+                message, "Sorry, I couldn't fetch that document from Telegram."
+            )
+            return None
+
+        file_bytes = await bot_instance.download_file(file_info.file_path)
+        logger.info(
+            f"Downloaded document '{file_name}' for {chat_id}: {len(file_bytes)} bytes, mime={mime_type}"
+        )
+
+        parts_for_gemini: list[genai_types.Part] = []
+        prompt_text = (
+            user_caption
+            if user_caption
+            else f"I uploaded the file '{file_name}'. Please analyze or summarize it and let me know how you can help."
+        )
+
+        if is_text:
+            decoded_text = file_bytes.decode("utf-8", errors="replace")
+            if len(decoded_text) > 200_000:
+                decoded_text = (
+                    decoded_text[:200_000] + "\n\n[...truncated due to length...]"
+                )
+            parts_for_gemini.append(
+                genai_types.Part(
+                    text=f"{prompt_text}\n\n--- File: {file_name} ---\n{decoded_text}"
+                )
+            )
+        else:
+            if is_image:
+                set_latest_user_photo(chat_id, file_bytes, mime_type)
+            parts_for_gemini.append(genai_types.Part(text=prompt_text))
+            effective_mime = "application/pdf" if is_pdf else mime_type
+            parts_for_gemini.append(
+                genai_types.Part.from_bytes(data=file_bytes, mime_type=effective_mime)
+            )
+
+        return parts_for_gemini
+    except Exception as e:
+        logger.error(
+            f"Error processing document '{file_name}' for {chat_id}: {e}", exc_info=True
+        )
+        try:
+            await bot_instance.reply_to(
+                message,
+                "Sorry, I encountered an error while reading your document.",
+            )
+        except Exception:
+            pass
         return None

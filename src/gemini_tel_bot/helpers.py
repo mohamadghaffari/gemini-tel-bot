@@ -11,7 +11,12 @@ from telegramify_markdown.content import ContentType, File, Photo, Text
 from telegramify_markdown.entity import MessageEntity as TgMdEntity
 from telegramify_markdown.entity import utf16_len
 
-from .config import DEFAULT_KEY_MESSAGE_LIMIT, DEFAULT_MODEL_NAME, GOOGLE_API_KEY
+from .config import (
+    DEFAULT_KEY_MESSAGE_LIMIT,
+    DEFAULT_MODEL_NAME,
+    ENABLE_REACTIONS,
+    GOOGLE_API_KEY,
+)
 from .custom_types import UserSettings
 from .db import get_supabase_client, get_user_settings_from_db, save_user_settings_to_db
 from .gemini_utils import get_user_client
@@ -25,6 +30,62 @@ get_runtime_config().markdown_symbol.heading_level_1 = "📌"
 get_runtime_config().markdown_symbol.link = "🔗"
 
 _DRAFT_TEXT_LIMIT = 4096
+
+
+async def set_message_reaction_safe(
+    bot_instance: AsyncTeleBot,
+    chat_id: int,
+    message_id: int,
+    emoji: str | None = "👀",
+) -> None:
+    """Best-effort Telegram emoji reaction on a message (pass emoji=None to clear)."""
+    if not ENABLE_REACTIONS:
+        return
+    try:
+        reaction_list: list[telebot_types.ReactionType] = (
+            [telebot_types.ReactionTypeEmoji(emoji)] if emoji else []
+        )
+        await bot_instance.set_message_reaction(
+            chat_id=chat_id,
+            message_id=message_id,
+            reaction=reaction_list,
+        )
+    except Exception as e:
+        logger.debug(
+            f"set_message_reaction ({emoji}) skipped/unsupported for chat {chat_id}: {e}"
+        )
+
+
+async def send_chat_action_safe(
+    bot_instance: AsyncTeleBot,
+    chat_id: int,
+    action: str = "typing",
+) -> None:
+    """Best-effort Telegram chat action indicator (typing, upload_photo, record_voice, etc.)."""
+    try:
+        await bot_instance.send_chat_action(chat_id=chat_id, action=action)
+    except Exception as e:
+        logger.debug(f"send_chat_action ({action}) skipped for chat {chat_id}: {e}")
+
+
+async def register_bot_commands(bot_instance: AsyncTeleBot) -> None:
+    """Registers the bot's native Telegram `/` command menu."""
+    commands = [
+        telebot_types.BotCommand("start", "Welcome message & capabilities"),
+        telebot_types.BotCommand("select_model", "Choose Gemini 4 / 3 / Gemma model"),
+        telebot_types.BotCommand("thinking", "Adjust AI reasoning / thinking depth"),
+        telebot_types.BotCommand("list_models", "List all available Gemini models"),
+        telebot_types.BotCommand("current_settings", "View active model & settings"),
+        telebot_types.BotCommand("reset", "Clear conversation history"),
+        telebot_types.BotCommand("set_api_key", "Set your personal Gemini API key"),
+        telebot_types.BotCommand("clear_api_key", "Revert to bot default API key"),
+        telebot_types.BotCommand("help", "Show help & supported features"),
+    ]
+    try:
+        await bot_instance.set_my_commands(commands)
+        logger.info(f"Registered {len(commands)} Telegram bot commands.")
+    except Exception as e:
+        logger.warning(f"Failed to register Telegram bot commands: {e}")
 
 
 def to_telebot_entities(
