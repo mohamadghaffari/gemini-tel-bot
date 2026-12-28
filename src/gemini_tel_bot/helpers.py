@@ -277,6 +277,7 @@ async def split_and_send_message(
                         message,
                         item.text,
                         entities=to_telebot_entities(item.entities),
+                        message_thread_id=thread_id,
                     )
                 elif isinstance(item, Photo) or item.content_type == ContentType.PHOTO:
                     assert isinstance(item, Photo)

@@ -110,8 +110,8 @@ async def _maybe_auto_title_topic(
         return
     try:
         title_prompt = (
-            "Generate a very short conversation title (2 to 5 words) with 1 fitting leading emoji "
-            "for this user message. Return ONLY the title text, no quotes or punctuation.\n\n"
+            "Generate a concise conversation title (2 to 3 short words, max 18 characters) "
+            "with 1 fitting leading emoji for this user message. Return ONLY the title text, no quotes or punctuation.\n\n"
             f"Message: {clean_prompt[:400]}"
         )
         title_text = ""
