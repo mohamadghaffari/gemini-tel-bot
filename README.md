@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://github.com/mohamadghaffari/gemini-tel-bot">
-    <img src="images/new_release.jpg" width="800" alt="Gemini Telegram Bot v0.2.0 Release Banner">
+    <img src="images/release_v0.3.0.jpg" width="800" alt="Gemini Telegram Bot v0.3.0 Release Banner">
   </a>
 </p>
 
