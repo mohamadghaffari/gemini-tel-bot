@@ -37,9 +37,11 @@ from .helpers import (
     check_message_limit_and_increment,
     get_message_thread_id,
     send_chat_action_safe,
+    send_rich_or_standard_message,
     set_message_reaction_safe,
     split_and_send_message,
     stream_draft_update,
+    stream_rich_draft_update,
 )
 from .multi_tool_agent.agent import (
     TelegramBotAgent,
@@ -47,6 +49,7 @@ from .multi_tool_agent.agent import (
     get_or_create_agent,
 )
 from .multi_tool_agent.tools import clear_latest_user_photo, set_latest_user_photo
+from .preferences import get_chat_preferences
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +243,7 @@ async def _process_urls_directly(
     urls_found: list[str],
     use_draft_streaming: bool = False,
     draft_id: int | None = None,
+    use_rich_messages: bool = True,
 ) -> tuple[bool, bool]:  # (handled_fully, caption_updated)
     """
     Attempts to process the user's message directly using the URL tool if URLs are present.
@@ -259,13 +263,22 @@ async def _process_urls_directly(
     thread_id = get_message_thread_id(message)
 
     if use_draft_streaming and draft_id is not None:
-        await stream_draft_update(
-            bot_instance,
-            chat_id,
-            draft_id,
-            "🔗 Accessing information from URLs...",
-            message_thread_id=thread_id,
-        )
+        if use_rich_messages:
+            await stream_rich_draft_update(
+                bot_instance,
+                chat_id,
+                draft_id,
+                thinking_text="🔗 Accessing information from URLs...",
+                message_thread_id=thread_id,
+            )
+        else:
+            await stream_draft_update(
+                bot_instance,
+                chat_id,
+                draft_id,
+                "🔗 Accessing information from URLs...",
+                message_thread_id=thread_id,
+            )
         caption_updated_for_tool = True
     elif waiting_animation and not caption_updated_for_tool:
         try:
@@ -309,13 +322,22 @@ async def _process_urls_directly(
                             response_text_from_url_tool += part.text
                             now = time.monotonic()
                             if now - last_draft_time >= _DRAFT_THROTTLE_SECONDS:
-                                await stream_draft_update(
-                                    bot_instance,
-                                    chat_id,
-                                    draft_id,
-                                    response_text_from_url_tool,
-                                    message_thread_id=thread_id,
-                                )
+                                if use_rich_messages:
+                                    await stream_rich_draft_update(
+                                        bot_instance,
+                                        chat_id,
+                                        draft_id,
+                                        markdown_text=response_text_from_url_tool,
+                                        message_thread_id=thread_id,
+                                    )
+                                else:
+                                    await stream_draft_update(
+                                        bot_instance,
+                                        chat_id,
+                                        draft_id,
+                                        response_text_from_url_tool,
+                                        message_thread_id=thread_id,
+                                    )
                                 last_draft_time = now
             if response_text_from_url_tool:
                 agent_response_content_for_db_url_tool = genai_types.Content(
@@ -373,7 +395,14 @@ async def _process_urls_directly(
                     f"Failed to save agent response (URL direct) to DB for {chat_id} at index {model_turn_idx_for_url}"
                 )
 
-        await split_and_send_message(message, response_text_from_url_tool, bot_instance)
+        await send_rich_or_standard_message(
+            message,
+            response_text_from_url_tool,
+            bot_instance,
+            use_rich=use_rich_messages,
+            model_name=model_for_agent,
+            tools_used=["url_context"],
+        )
 
         if waiting_animation:
             try:
@@ -542,12 +571,15 @@ async def _process_adk_events_and_get_response(
     use_draft_streaming: bool = False,
     draft_id: int | None = None,
     message_thread_id: int | None = None,
+    use_rich_messages: bool = True,
 ) -> tuple[
     str,
     genai_types.Content | None,
     dict[str, Any] | None,
     dict[str, Any] | None,
     dict[str, Any] | None,
+    list[str],
+    str,
     bool,
     bool,
 ]:
@@ -560,6 +592,8 @@ async def _process_adk_events_and_get_response(
     audio_file_to_send: dict[str, Any] | None = None
     image_file_to_send: dict[str, Any] | None = None
     music_file_to_send: dict[str, Any] | None = None
+    tools_used: list[str] = []
+    thought_buffer = ""
     processing_completed_successfully = False
     caption_updated_for_tool = initial_caption_updated_for_tool
 
@@ -580,31 +614,55 @@ async def _process_adk_events_and_get_response(
     ):
         logger.debug(f"ADK Event Loop for {chat_id} - Received event: {event}")
 
-        # Handle partial SSE streaming chunks
+        # Handle partial SSE streaming chunks (both thoughts and answer text)
         if getattr(event, "partial", False):
             if event.content and event.content.parts:
                 chunk_added = False
+                thought_added = False
                 for part in event.content.parts:
-                    if (
-                        hasattr(part, "text")
-                        and part.text
-                        and not getattr(part, "thought", False)
-                    ):
-                        streamed_text_buffer += part.text
-                        chunk_added = True
-                if (
-                    chunk_added
-                    and use_draft_streaming
-                    and draft_id is not None
-                    and streamed_text_buffer.strip()
-                ):
+                    if hasattr(part, "text") and part.text:
+                        if getattr(part, "thought", False):
+                            thought_buffer += part.text
+                            thought_added = True
+                        else:
+                            streamed_text_buffer += part.text
+                            chunk_added = True
+                if use_draft_streaming and draft_id is not None:
                     now = time.monotonic()
-                    if now - last_draft_time >= _DRAFT_THROTTLE_SECONDS:
-                        await stream_draft_update(
+                    if (
+                        chunk_added
+                        and streamed_text_buffer.strip()
+                        and now - last_draft_time >= _DRAFT_THROTTLE_SECONDS
+                    ):
+                        if use_rich_messages:
+                            await stream_rich_draft_update(
+                                bot_instance,
+                                chat_id,
+                                draft_id,
+                                markdown_text=streamed_text_buffer,
+                                message_thread_id=message_thread_id,
+                            )
+                        else:
+                            await stream_draft_update(
+                                bot_instance,
+                                chat_id,
+                                draft_id,
+                                streamed_text_buffer,
+                                message_thread_id=message_thread_id,
+                            )
+                        last_draft_time = now
+                    elif (
+                        thought_added
+                        and use_rich_messages
+                        and not streamed_text_buffer.strip()
+                        and thought_buffer.strip()
+                        and now - last_draft_time >= _DRAFT_THROTTLE_SECONDS
+                    ):
+                        await stream_rich_draft_update(
                             bot_instance,
                             chat_id,
                             draft_id,
-                            streamed_text_buffer,
+                            thinking_text=thought_buffer,
                             message_thread_id=message_thread_id,
                         )
                         last_draft_time = now
@@ -615,6 +673,8 @@ async def _process_adk_events_and_get_response(
             for part in event.content.parts:
                 if part.function_call:
                     tool_name = part.function_call.name
+                    if tool_name and tool_name not in tools_used:
+                        tools_used.append(tool_name)
                     new_caption = None
                     chat_action = None
                     if tool_name == "generate_speech":
@@ -643,13 +703,22 @@ async def _process_adk_events_and_get_response(
 
                     if new_caption:
                         if use_draft_streaming and draft_id is not None:
-                            await stream_draft_update(
-                                bot_instance,
-                                chat_id,
-                                draft_id,
-                                new_caption,
-                                message_thread_id=message_thread_id,
-                            )
+                            if use_rich_messages:
+                                await stream_rich_draft_update(
+                                    bot_instance,
+                                    chat_id,
+                                    draft_id,
+                                    thinking_text=new_caption,
+                                    message_thread_id=message_thread_id,
+                                )
+                            else:
+                                await stream_draft_update(
+                                    bot_instance,
+                                    chat_id,
+                                    draft_id,
+                                    new_caption,
+                                    message_thread_id=message_thread_id,
+                                )
                             caption_updated_for_tool = True
                             break
                         elif waiting_animation and not caption_updated_for_tool:
@@ -812,6 +881,8 @@ async def _process_adk_events_and_get_response(
         audio_file_to_send,
         image_file_to_send,
         music_file_to_send,
+        tools_used,
+        thought_buffer,
         processing_completed_successfully,
         caption_updated_for_tool,
     )
@@ -963,6 +1034,10 @@ async def _finalize_interaction_and_send_response(
     image_file_to_send: dict[str, Any] | None,
     music_file_to_send: dict[str, Any] | None = None,
     thread_id: int | None = None,
+    use_rich_messages: bool = True,
+    model_name: str | None = None,
+    tools_used: list[str] | None = None,
+    thinking_summary: str | None = None,
 ) -> None:
     """
     Saves the agent's turn to the database and sends the response (text, audio, image, music) to the user.
@@ -987,7 +1062,15 @@ async def _finalize_interaction_and_send_response(
         logger.warning(f"No agent_response_content_for_db to save for {chat_id}")
 
     if response_text_from_agent and response_text_from_agent.strip():
-        await split_and_send_message(message, response_text_from_agent, bot_instance)
+        await send_rich_or_standard_message(
+            message,
+            response_text_from_agent,
+            bot_instance,
+            use_rich=use_rich_messages,
+            model_name=model_name,
+            tools_used=tools_used,
+            thinking_summary=thinking_summary,
+        )
     else:
         logger.info(
             f"Agent returned empty text response for chat {chat_id}. Sending a generic reply."
@@ -1149,6 +1232,8 @@ async def _handle_ai_interaction(
     caption_updated_for_tool: bool = False
 
     chat_type = getattr(message.chat, "type", "private")
+    chat_prefs = get_chat_preferences(chat_id)
+    use_rich_messages = chat_prefs["rich_messages_enabled"]
     use_draft_streaming = ENABLE_STREAMING and chat_type == "private"
     draft_id: int = (
         (getattr(message, "message_id", 0) or int(time.time() * 1000)) & 0x7FFFFFFF
@@ -1158,14 +1243,22 @@ async def _handle_ai_interaction(
 
     try:
         if use_draft_streaming:
-            # Trigger Telegram's native "Thinking…" draft indicator
-            draft_ok = await stream_draft_update(
-                bot_instance,
-                chat_id,
-                draft_id,
-                "",
-                message_thread_id=thread_id,
-            )
+            if use_rich_messages:
+                draft_ok = await stream_rich_draft_update(
+                    bot_instance,
+                    chat_id,
+                    draft_id,
+                    thinking_text="Thinking...",
+                    message_thread_id=thread_id,
+                )
+            else:
+                draft_ok = await stream_draft_update(
+                    bot_instance,
+                    chat_id,
+                    draft_id,
+                    "",
+                    message_thread_id=thread_id,
+                )
             if not draft_ok:
                 use_draft_streaming = False
 
@@ -1203,13 +1296,14 @@ async def _handle_ai_interaction(
                     urls_found=urls_found,
                     use_draft_streaming=use_draft_streaming,
                     draft_id=draft_id,
+                    use_rich_messages=use_rich_messages,
                 )
             )
             if handled_by_url_tool:
                 return
 
         logger.debug(
-            f"Calling agent runner for {chat_id} | UserID: {user_id_for_agent} | SessionID: {session_id_for_agent} | Streaming: {use_draft_streaming}"
+            f"Calling agent runner for {chat_id} | UserID: {user_id_for_agent} | SessionID: {session_id_for_agent} | Streaming: {use_draft_streaming} | Rich: {use_rich_messages}"
         )
 
         (
@@ -1218,6 +1312,8 @@ async def _handle_ai_interaction(
             audio_file_to_send,
             image_file_to_send,
             music_file_to_send,
+            tools_used,
+            thought_buffer,
             processing_completed_successfully,
             caption_updated_for_tool,
         ) = await _process_adk_events_and_get_response(
@@ -1232,6 +1328,7 @@ async def _handle_ai_interaction(
             use_draft_streaming=use_draft_streaming,
             draft_id=draft_id,
             message_thread_id=thread_id,
+            use_rich_messages=use_rich_messages,
         )
         await _finalize_interaction_and_send_response(
             message=message,
@@ -1243,6 +1340,10 @@ async def _handle_ai_interaction(
             image_file_to_send=image_file_to_send,
             music_file_to_send=music_file_to_send,
             thread_id=thread_id,
+            use_rich_messages=use_rich_messages,
+            model_name=model_for_agent,
+            tools_used=tools_used,
+            thinking_summary=thought_buffer,
         )
 
     except (

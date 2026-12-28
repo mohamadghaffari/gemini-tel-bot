@@ -1,3 +1,4 @@
+import html
 import logging
 import re
 from typing import Any
@@ -16,6 +17,7 @@ from .config import (
     DEFAULT_MODEL_NAME,
     ENABLE_REACTIONS,
     GOOGLE_API_KEY,
+    WEBAPP_BASE_URL,
 )
 from .custom_types import UserSettings
 from .db import get_supabase_client, get_user_settings_from_db, save_user_settings_to_db
@@ -30,6 +32,20 @@ get_runtime_config().markdown_symbol.heading_level_1 = "📌"
 get_runtime_config().markdown_symbol.link = "🔗"
 
 _DRAFT_TEXT_LIMIT = 4096
+_RICH_TEXT_LIMIT = 28000
+_MERMAID_BLOCK_RE = re.compile(r"```mermaid\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
+_RTL_CHAR_RE = re.compile(r"[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def is_rtl_text(text: str) -> bool:
+    """Detects whether the text is predominantly right-to-left (Persian, Arabic, Hebrew)."""
+    if not text:
+        return False
+    rtl_matches = _RTL_CHAR_RE.findall(text)
+    if len(rtl_matches) < 3:
+        return False
+    latin_count = sum(1 for ch in text if "A" <= ch <= "Z" or "a" <= ch <= "z")
+    return len(rtl_matches) >= latin_count
 
 
 def get_message_thread_id(message: telebot_types.Message | None) -> int | None:
@@ -82,9 +98,10 @@ async def send_chat_action_safe(
 
 
 async def register_bot_commands(bot_instance: AsyncTeleBot) -> None:
-    """Registers the bot's native Telegram `/` command menu."""
+    """Registers the bot's native Telegram `/` command menu and optional Studio Mini App button."""
     commands = [
         telebot_types.BotCommand("new", "Start a new conversation thread"),
+        telebot_types.BotCommand("studio", "Open Gemini Studio & Settings Mini App"),
         telebot_types.BotCommand("rename", "Rename the current conversation thread"),
         telebot_types.BotCommand(
             "delete_chat", "Delete the current conversation thread"
@@ -103,6 +120,20 @@ async def register_bot_commands(bot_instance: AsyncTeleBot) -> None:
         logger.info(f"Registered {len(commands)} Telegram bot commands.")
     except Exception as e:
         logger.warning(f"Failed to register Telegram bot commands: {e}")
+
+    if WEBAPP_BASE_URL:
+        try:
+            await bot_instance.set_chat_menu_button(
+                menu_button=telebot_types.MenuButtonWebApp(
+                    text="Studio",
+                    web_app=telebot_types.WebAppInfo(url=f"{WEBAPP_BASE_URL}/app"),
+                )
+            )
+            logger.info(
+                f"Configured Telegram MenuButtonWebApp pointing to {WEBAPP_BASE_URL}/app"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to set MenuButtonWebApp: {e}")
 
 
 def to_telebot_entities(
@@ -172,6 +203,175 @@ async def stream_draft_update(
             f"send_message_draft failed or unsupported for chat {chat_id}: {e}"
         )
         return False
+
+
+async def stream_rich_draft_update(
+    bot_instance: AsyncTeleBot,
+    chat_id: int,
+    draft_id: int,
+    markdown_text: str = "",
+    thinking_text: str = "",
+    message_thread_id: int | None = None,
+) -> bool:
+    """
+    Streams an ephemeral Telegram Rich Message draft via sendRichMessageDraft (Bot API 10.1+).
+    Uses <tg-thinking> while reasoning/running tools, then streams rich Markdown (tables, math, headings).
+    Automatically falls back to standard send_message_draft if Rich Drafts fail.
+    """
+    try:
+        if not markdown_text.strip():
+            safe_thinking = html.escape(thinking_text.strip() or "Thinking...")
+            if len(safe_thinking) > 500:
+                safe_thinking = "..." + safe_thinking[-497:]
+            rich_msg = telebot_types.InputRichMessage(
+                html=f"<tg-thinking>{safe_thinking}</tg-thinking>",
+                is_rtl=is_rtl_text(thinking_text),
+            )
+        else:
+            trimmed = (
+                markdown_text[-_RICH_TEXT_LIMIT:]
+                if len(markdown_text) > _RICH_TEXT_LIMIT
+                else markdown_text
+            )
+            rich_msg = telebot_types.InputRichMessage(
+                markdown=trimmed,
+                is_rtl=is_rtl_text(trimmed),
+            )
+
+        await bot_instance.send_rich_message_draft(
+            chat_id=chat_id,
+            draft_id=draft_id,
+            rich_message=rich_msg,
+            message_thread_id=message_thread_id,
+        )
+        return True
+    except Exception as e:
+        logger.debug(
+            f"send_rich_message_draft failed for chat {chat_id}, falling back to send_message_draft: {e}"
+        )
+        fallback_text = markdown_text or thinking_text
+        return await stream_draft_update(
+            bot_instance,
+            chat_id,
+            draft_id,
+            fallback_text,
+            message_thread_id=message_thread_id,
+        )
+
+
+def _split_rich_markdown_chunks(text: str, limit: int = _RICH_TEXT_LIMIT) -> list[str]:
+    """Splits long Markdown text cleanly at paragraph boundaries within the Rich Message limit."""
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    remaining = text
+    while len(remaining) > limit:
+        split_at = remaining.rfind("\n\n", 0, limit)
+        if split_at < limit // 2:
+            split_at = remaining.rfind("\n", 0, limit)
+        if split_at <= 0:
+            split_at = limit
+        chunks.append(remaining[:split_at].rstrip())
+        remaining = remaining[split_at:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
+async def send_rich_or_standard_message(
+    message: telebot_types.Message,
+    text: str,
+    bot_instance: AsyncTeleBot,
+    *,
+    use_rich: bool = True,
+    model_name: str | None = None,
+    tools_used: list[str] | None = None,
+    thinking_summary: str | None = None,
+) -> None:
+    """
+    Sends a formatted AI response using Telegram Rich Messages (sendRichMessage) when enabled,
+    supporting native tables, LaTeX math, headings, collapsible <details> reasoning, RTL auto-detection,
+    and 32K char limits. Renders Mermaid diagrams as photos and gracefully falls back to
+    split_and_send_message if sendRichMessage is unsupported or fails.
+    """
+    if not use_rich:
+        await split_and_send_message(message, text, bot_instance)
+        return
+
+    thread_id = get_message_thread_id(message)
+    chat_id = message.chat.id
+
+    mermaid_blocks = _MERMAID_BLOCK_RE.findall(text)
+    body_text = text
+    if mermaid_blocks:
+        body_text = _MERMAID_BLOCK_RE.sub(
+            "\n*(See rendered Mermaid diagram below)*\n", text
+        ).strip()
+
+    rich_parts: list[str] = []
+    if thinking_summary and thinking_summary.strip():
+        clean_thought = thinking_summary.strip()
+        if len(clean_thought) > 4000:
+            clean_thought = clean_thought[:3997] + "..."
+        rich_parts.append(
+            f"<details>\n<summary>💭 Reasoning</summary>\n\n{clean_thought}\n\n</details>"
+        )
+
+    if body_text:
+        rich_parts.append(body_text)
+
+    footer_items: list[str] = []
+    if model_name:
+        clean_model = model_name.replace("models/", "")
+        footer_items.append(f"⚡ {clean_model}")
+    if tools_used:
+        tool_labels = {
+            "web_search": "🔍 Web Search",
+            "get_weather": "🌦️ Weather",
+            "generate_image": "🎨 Nano Banana",
+            "generate_music": "🎵 Lyria 4",
+            "generate_speech": "🗣️ Gemini TTS",
+            "url_context": "🔗 URL Context",
+        }
+        seen: list[str] = []
+        for t in tools_used:
+            label = tool_labels.get(t)
+            if label and label not in seen:
+                seen.append(label)
+        footer_items.extend(seen)
+
+    if footer_items:
+        rich_parts.append(f"---\n*{' · '.join(footer_items)}*")
+
+    full_rich_md = "\n\n".join(rich_parts) if rich_parts else text
+    chunks = _split_rich_markdown_chunks(full_rich_md)
+
+    try:
+        for idx, chunk in enumerate(chunks):
+            reply_params = (
+                telebot_types.ReplyParameters(message.message_id) if idx == 0 else None
+            )
+            rich_msg = telebot_types.InputRichMessage(
+                markdown=chunk,
+                is_rtl=is_rtl_text(chunk),
+            )
+            await bot_instance.send_rich_message(
+                chat_id=chat_id,
+                rich_message=rich_msg,
+                message_thread_id=thread_id,
+                reply_parameters=reply_params,
+            )
+
+        for mermaid_code in mermaid_blocks:
+            await split_and_send_message(
+                message, f"```mermaid\n{mermaid_code.strip()}\n```", bot_instance
+            )
+        return
+    except Exception as rich_err:
+        logger.warning(
+            f"send_rich_message failed for chat {chat_id} ({rich_err}); falling back to standard split_and_send_message."
+        )
+        await split_and_send_message(message, text, bot_instance)
 
 
 async def _try_fix_and_resend_mermaid(

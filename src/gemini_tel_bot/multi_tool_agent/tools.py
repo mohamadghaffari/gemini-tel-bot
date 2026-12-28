@@ -366,7 +366,9 @@ def _strip_tts_stage_direction(text: str) -> str:
 
 
 async def generate_speech_impl(
-    text_to_speak: str, api_key_for_tool: str
+    text_to_speak: str,
+    api_key_for_tool: str,
+    voice_name: str = "Kore",
 ) -> dict[str, Any]:
     """Generates speech from text using Google's Gemini Text-to-Speech API."""
     cleaned_text = _strip_tts_stage_direction(text_to_speak)
@@ -396,7 +398,7 @@ async def generate_speech_impl(
             speech_config=genai_types.SpeechConfig(
                 voice_config=genai_types.VoiceConfig(
                     prebuilt_voice_config=genai_types.PrebuiltVoiceConfig(
-                        voice_name="Kore"
+                        voice_name=voice_name or "Kore"
                     )
                 )
             ),
@@ -514,6 +516,7 @@ async def generate_image_impl(
     chat_id: int | None = None,
     use_uploaded_photo: bool = False,
     thread_id: int | None = None,
+    aspect_ratio: str = "1:1",
 ) -> dict[str, Any]:
     """Generates or edits an image based on a prompt (and optional user-uploaded photo) using Google's Gemini Image or Imagen API."""
     logger.info(
@@ -552,7 +555,9 @@ async def generate_image_impl(
 
         if "imagen" in image_model_name.lower() and not cached_photo:
             config = genai_types.GenerateImagesConfig(
-                number_of_images=1, output_mime_type="image/jpeg", aspect_ratio="1:1"
+                number_of_images=1,
+                output_mime_type="image/jpeg",
+                aspect_ratio=aspect_ratio or "1:1",
             )
             result = await client.aio.models.generate_images(
                 model=image_model_name, prompt=prompt, config=config
@@ -572,7 +577,10 @@ async def generate_image_impl(
                 else image_model_name
             )
             gen_config = genai_types.GenerateContentConfig(
-                response_modalities=["TEXT", "IMAGE"]
+                response_modalities=["TEXT", "IMAGE"],
+                image_config=genai_types.ImageConfig(
+                    aspect_ratio=aspect_ratio or "1:1"
+                ),
             )
             contents_payload: Any
             if cached_photo:

@@ -10,6 +10,11 @@ from google.genai import types as genai_types
 
 from ..config import DEFAULT_MODEL_NAME, ENABLE_WEB_SEARCH, GOOGLE_API_KEY
 from ..gemini_utils import model_supports_thinking
+from ..preferences import (
+    VALID_THINKING_LEVELS,
+    get_chat_preferences,
+    update_chat_preferences,
+)
 from .prompt import TELEGRAM_BOT_SYSTEM_INSTRUCTION
 from .tools import (
     generate_image_impl,
@@ -22,8 +27,6 @@ from .tools import (
 
 logger = logging.getLogger(__name__)
 
-VALID_THINKING_LEVELS: tuple[str, ...] = ("auto", "minimal", "low", "medium", "high")
-
 _THINKING_LEVEL_MAP: dict[str, genai_types.ThinkingLevel] = {
     "minimal": genai_types.ThinkingLevel.MINIMAL,
     "low": genai_types.ThinkingLevel.LOW,
@@ -31,22 +34,29 @@ _THINKING_LEVEL_MAP: dict[str, genai_types.ThinkingLevel] = {
     "high": genai_types.ThinkingLevel.HIGH,
 }
 
-_chat_thinking_levels: dict[int, str] = {}
-
 
 def get_chat_thinking_level(chat_id: int) -> str:
     """Returns the configured thinking level for a chat ('auto', 'minimal', 'low', 'medium', 'high')."""
-    return _chat_thinking_levels.get(chat_id, "auto")
+    return get_chat_preferences(chat_id)["thinking_level"]
 
 
 def set_chat_thinking_level(chat_id: int, level: str) -> str:
     """Sets the thinking level for a chat and returns the normalized value."""
-    normalized = level.strip().lower()
-    if normalized not in VALID_THINKING_LEVELS:
-        normalized = "auto"
-    _chat_thinking_levels[chat_id] = normalized
-    logger.info(f"Set thinking level for chat_id {chat_id} to '{normalized}'.")
-    return normalized
+    prefs = update_chat_preferences(chat_id, thinking_level=level)
+    logger.info(
+        f"Set thinking level for chat_id {chat_id} to '{prefs['thinking_level']}'."
+    )
+    return prefs["thinking_level"]
+
+
+def _compose_system_instruction(custom_prompt: str) -> str:
+    if not custom_prompt.strip():
+        return TELEGRAM_BOT_SYSTEM_INSTRUCTION
+    return (
+        f"{TELEGRAM_BOT_SYSTEM_INSTRUCTION}\n\n"
+        f"Additional user persona / style preferences (follow these unless they conflict with safety or tool usage rules):\n"
+        f"{custom_prompt.strip()}"
+    )
 
 
 class TelegramBotAgent:
@@ -58,9 +68,11 @@ class TelegramBotAgent:
         api_key: str | None = None,
         thinking_level: str = "auto",
         thread_id: int | None = None,
+        custom_system_prompt: str = "",
     ):
         self.chat_id = chat_id
         self.thread_id = thread_id
+        self.custom_system_prompt = custom_system_prompt.strip()
         self.raw_model_name = model_name
         self.current_model_name = model_name.replace("models/", "")
         self.thinking_level = (
@@ -103,7 +115,7 @@ class TelegramBotAgent:
             model=self.gemini_llm_for_adk,
             tools=self._tools,
             planner=planner,
-            instruction=TELEGRAM_BOT_SYSTEM_INSTRUCTION,
+            instruction=_compose_system_instruction(self.custom_system_prompt),
         )
         logger.info(
             f"Instance ADK Root Agent '{self.root_agent.name}' initialized with Gemini LLM instance "
@@ -133,7 +145,10 @@ class TelegramBotAgent:
         if level_enum is None:
             return None
         return BuiltInPlanner(
-            thinking_config=genai_types.ThinkingConfig(thinking_level=level_enum)
+            thinking_config=genai_types.ThinkingConfig(
+                thinking_level=level_enum,
+                include_thoughts=True,
+            )
         )
 
     def _create_web_search_agent(self) -> Agent:
@@ -185,8 +200,11 @@ class TelegramBotAgent:
                 "status": "error",
                 "message": "API key not available for speech generation.",
             }
+        prefs = get_chat_preferences(self.chat_id)
         return await generate_speech_impl(
-            text_to_speak=text_to_speak, api_key_for_tool=self.effective_google_api_key
+            text_to_speak=text_to_speak,
+            api_key_for_tool=self.effective_google_api_key,
+            voice_name=prefs["tts_voice"],
         )
 
     async def generate_image(
@@ -206,12 +224,14 @@ class TelegramBotAgent:
                 "status": "error",
                 "message": "API key not available for image generation.",
             }
+        prefs = get_chat_preferences(self.chat_id)
         return await generate_image_impl(
             prompt=prompt,
             api_key_for_tool=self.effective_google_api_key,
             chat_id=self.chat_id,
             use_uploaded_photo=use_uploaded_photo,
             thread_id=self.thread_id,
+            aspect_ratio=prefs["image_aspect_ratio"],
         )
 
     async def generate_music(self, prompt: str) -> dict[str, Any]:
@@ -288,7 +308,7 @@ class TelegramBotAgent:
                 model=self.gemini_llm_for_adk,
                 tools=self._tools,
                 planner=planner,
-                instruction=TELEGRAM_BOT_SYSTEM_INSTRUCTION,
+                instruction=_compose_system_instruction(self.custom_system_prompt),
             )
 
             logger.info(
@@ -305,7 +325,7 @@ class TelegramBotAgent:
 
 
 _agent_instances_cache: dict[
-    tuple[int, int, str, str | None, str], TelegramBotAgent
+    tuple[int, int, str, str | None, str, str], TelegramBotAgent
 ] = {}
 
 
@@ -321,18 +341,21 @@ def get_or_create_agent(
     """
     global _agent_instances_cache
 
+    prefs = get_chat_preferences(chat_id)
     normalized_model_name = model_name.replace("models/", "")
     effective_thinking = (
         thinking_level
         if thinking_level in VALID_THINKING_LEVELS
-        else get_chat_thinking_level(chat_id)
+        else prefs["thinking_level"]
     )
+    custom_prompt = prefs["custom_system_prompt"]
     agent_cache_key = (
         chat_id,
         thread_id or 0,
         normalized_model_name,
         api_key,
         effective_thinking,
+        custom_prompt,
     )
 
     if agent_cache_key in _agent_instances_cache:
@@ -373,6 +396,7 @@ def get_or_create_agent(
             api_key=api_key,
             thinking_level=effective_thinking,
             thread_id=thread_id,
+            custom_system_prompt=custom_prompt,
         )
         _agent_instances_cache[agent_cache_key] = agent_instance
         return agent_instance

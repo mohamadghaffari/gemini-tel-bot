@@ -19,6 +19,19 @@ BOT_MODE = (
 BOT_API_KEY = os.getenv("BOT_API_KEY")
 WEBHOOK_URL = os.getenv("WEBHOOK_URL")
 
+
+def _derive_webapp_base_url() -> str | None:
+    explicit = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    wh = (os.getenv("WEBHOOK_URL") or "").strip().rstrip("/")
+    if wh.endswith("/api/webhook"):
+        return wh[: -len("/api/webhook")]
+    return None
+
+
+WEBAPP_BASE_URL: str | None = _derive_webapp_base_url()
+
 # The bot's default operational key, loaded from the GOOGLE_API_KEY environment variable.
 # This will be imported and used by other modules if a user-specific key isn't provided.
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
@@ -36,6 +49,11 @@ MUSIC_GENERATION_MODEL: str = os.getenv("MUSIC_GENERATION_MODEL", "lyria-4")
 
 # --- Feature Flags ---
 ENABLE_STREAMING: bool = os.getenv("ENABLE_STREAMING", "true").lower() in (
+    "true",
+    "1",
+    "yes",
+)
+ENABLE_RICH_MESSAGES: bool = os.getenv("ENABLE_RICH_MESSAGES", "true").lower() in (
     "true",
     "1",
     "yes",
