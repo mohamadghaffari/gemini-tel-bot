@@ -206,6 +206,50 @@ def get_user_client(user_provided_api_key: str | None) -> genai.Client | None:
     return client
 
 
+def invalidate_cached_client(api_key: str | None) -> None:
+    """Removes a cached genai.Client entry when a user clears or replaces their API key."""
+    if api_key and api_key in _cached_genai_clients:
+        _cached_genai_clients.pop(api_key, None)
+        logger.info("Evicted cached genai.Client for cleared/replaced user API key.")
+
+
+async def validate_gemini_api_key(api_key: str) -> tuple[bool, str]:
+    """
+    Validates a user-supplied Gemini API key with a lightweight live API check
+    before encrypting and saving it.
+    """
+    cleaned = api_key.strip()
+    if not cleaned or any(ch.isspace() for ch in cleaned) or len(cleaned) < 20:
+        return (
+            False,
+            "That doesn't look like a valid Gemini API key (expected a single token starting with AIza...).",
+        )
+
+    try:
+        test_client = genai.Client(
+            api_key=cleaned, http_options={"api_version": "v1beta"}
+        )
+        pager = await test_client.aio.models.list(config={"page_size": 1})
+        async for _ in pager:
+            break
+        return True, ""
+    except Exception as e:
+        err_lower = str(e).lower()
+        if (
+            "api_key_invalid" in err_lower
+            or "api key not valid" in err_lower
+            or "permission" in err_lower
+            or "401" in err_lower
+            or "403" in err_lower
+        ):
+            return (
+                False,
+                "Google rejected this API key. Please check that it is active in Google AI Studio.",
+            )
+        logger.warning(f"API key validation failed with unexpected error: {e}")
+        return False, "Could not verify this API key with Google. Please try again."
+
+
 async def fetch_available_models_for_user(
     user_settings: UserSettings,
 ) -> list[ModelInfo] | None:

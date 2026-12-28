@@ -17,6 +17,7 @@ dependencies = [
     "google-adk",
     "fastapi",
     "uvicorn[standard]",
+    "cryptography",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

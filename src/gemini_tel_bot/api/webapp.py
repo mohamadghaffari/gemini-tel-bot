@@ -23,12 +23,15 @@ from ..config import (
     MUSIC_GENERATION_MODEL,
     VOICE_MODEL,
 )
+from ..crypto import mask_api_key
 from ..db import get_user_settings_from_db, save_user_settings_to_db
 from ..gemini_utils import (
     MODEL_DISPLAY_METADATA,
     fetch_available_models_for_user,
+    invalidate_cached_client,
     model_supports_thinking,
     normalize_or_fallback_model_name,
+    validate_gemini_api_key,
 )
 from ..multi_tool_agent.tools import (
     generate_image_impl,
@@ -200,11 +203,7 @@ async def webapp_bootstrap(
         )
 
     custom_key = user_settings.get("gemini_api_key")
-    masked_key = (
-        f"{custom_key[:4]}...{custom_key[-4:]}"
-        if custom_key and len(custom_key) >= 8
-        else ("Set" if custom_key else None)
-    )
+    masked_key = mask_api_key(custom_key)
 
     normalized_selected = normalize_or_fallback_model_name(
         user_settings.get("selected_model", DEFAULT_MODEL_NAME)
@@ -245,9 +244,11 @@ async def webapp_update_settings(
         raise HTTPException(status_code=503, detail="Database unavailable.")
 
     new_model = current_db.get("selected_model", DEFAULT_MODEL_NAME)
-    new_api_key = current_db.get("gemini_api_key")
+    old_api_key = current_db.get("gemini_api_key")
+    new_api_key = old_api_key
     new_msg_count = current_db.get("message_count", 0)
     db_changed = False
+    key_changed = False
 
     if payload.selected_model is not None and payload.selected_model.strip():
         candidate = payload.selected_model.strip()
@@ -260,10 +261,16 @@ async def webapp_update_settings(
             new_api_key = None
             new_msg_count = 0
             db_changed = True
+            key_changed = True
         elif payload.gemini_api_key.strip():
-            new_api_key = payload.gemini_api_key.strip()
+            candidate_key = payload.gemini_api_key.strip()
+            is_valid, validation_error = await validate_gemini_api_key(candidate_key)
+            if not is_valid:
+                raise HTTPException(status_code=400, detail=validation_error)
+            new_api_key = candidate_key
             new_msg_count = 0
             db_changed = True
+            key_changed = True
 
     if db_changed:
         saved = await save_user_settings_to_db(
@@ -276,6 +283,8 @@ async def webapp_update_settings(
             raise HTTPException(
                 status_code=500, detail="Failed to save settings to DB."
             )
+        if key_changed:
+            invalidate_cached_client(old_api_key)
         clear_adk_session(chat_id)
 
     updated_prefs = update_chat_preferences(
@@ -288,11 +297,7 @@ async def webapp_update_settings(
         send_images_as_file=payload.send_images_as_file,
     )
 
-    masked_key = (
-        f"{new_api_key[:4]}...{new_api_key[-4:]}"
-        if new_api_key and len(new_api_key) >= 8
-        else ("Set" if new_api_key else None)
-    )
+    masked_key = mask_api_key(new_api_key)
 
     return {
         "ok": True,

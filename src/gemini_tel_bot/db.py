@@ -15,6 +15,7 @@ from .config import (
     SUPABASE_KEY,
     SUPABASE_URL,
 )
+from .crypto import decrypt_api_key, encrypt_api_key, is_encrypted_api_key
 from .custom_types import (
     HistoryTurn,
     SerializedPart,
@@ -112,17 +113,40 @@ async def get_user_settings_from_db(chat_id: int) -> UserSettings | None:
                 str(raw_selected_model) if raw_selected_model else DEFAULT_MODEL_NAME
             )
             raw_api_key = settings_data.get("gemini_api_key")
+            raw_api_key_str = str(raw_api_key) if raw_api_key is not None else None
+            decrypted_key, needs_reencryption = decrypt_api_key(raw_api_key_str)
             raw_msg_count = settings_data.get("message_count", 0)
+            msg_count = (
+                int(raw_msg_count)
+                if isinstance(raw_msg_count, (int, float, str))
+                else 0
+            )
+            if needs_reencryption and decrypted_key:
+                try:
+                    encrypted_val = encrypt_api_key(decrypted_key)
+                    await (
+                        supabase_client.table("user_settings")
+                        .update({"gemini_api_key": encrypted_val})
+                        .eq("chat_id", chat_id)
+                        .execute()
+                    )
+                    logger.info(
+                        f"Transparently upgraded legacy API key to encrypted storage for chat {chat_id}."
+                    )
+                except Exception as reenc_err:
+                    logger.warning(
+                        f"Could not transparently re-encrypt API key for chat {chat_id}: {reenc_err}"
+                    )
+
             settings: UserSettings = {
-                "gemini_api_key": str(raw_api_key) if raw_api_key is not None else None,
+                "gemini_api_key": decrypted_key,
                 "selected_model": normalized_model,
-                "message_count": (
-                    int(raw_msg_count)
-                    if isinstance(raw_msg_count, (int, float, str))
-                    else 0
-                ),
+                "message_count": msg_count,
             }
-            logger.debug(f"Fetched settings: {settings}")
+            logger.debug(
+                f"Fetched settings for {chat_id}: model={normalized_model}, "
+                f"has_custom_key={bool(decrypted_key)}, message_count={msg_count}"
+            )
             return settings
         else:
             logger.info(
@@ -153,9 +177,10 @@ async def save_user_settings_to_db(
 
     start_time = time()
     try:
+        encrypted_api_key = encrypt_api_key(api_key) if api_key else None
         final_data_to_save: UserSettingsTableRowUpsert = {
             "chat_id": chat_id,
-            "gemini_api_key": api_key,
+            "gemini_api_key": encrypted_api_key,
             "selected_model": model_name,
             "message_count": message_count,  # Add message_count here
         }
@@ -171,7 +196,10 @@ async def save_user_settings_to_db(
         )
 
         if response.data:
-            logger.debug(f"Supabase upsert response data: {response.data}")
+            logger.debug(
+                f"Supabase upsert succeeded for {chat_id} (model={model_name}, "
+                f"has_custom_key={bool(encrypted_api_key)})."
+            )
             return True
         elif hasattr(response, "error") and response.error:
             logger.error(
@@ -180,7 +208,7 @@ async def save_user_settings_to_db(
             return False
         else:
             logger.warning(
-                f"Supabase upsert operation returned no data for {chat_id} but no error (async). Response: {response}"
+                f"Supabase upsert operation returned no data for {chat_id} but no error (async)."
             )
             return True
     except Exception as e:
@@ -189,6 +217,49 @@ async def save_user_settings_to_db(
             exc_info=True,
         )
         return False
+
+
+async def migrate_plaintext_api_keys_in_db() -> int:
+    """
+    One-time migration helper that encrypts any legacy plaintext API keys
+    in the Supabase `user_settings` table. Returns the number of upgraded rows.
+    """
+    supabase_client = await get_supabase_client()
+    if not supabase_client:
+        logger.error("Cannot migrate plaintext keys: Supabase client not available.")
+        return 0
+
+    response = await (
+        supabase_client.table("user_settings")
+        .select("chat_id, gemini_api_key")
+        .not_.is_("gemini_api_key", "null")
+        .execute()
+    )
+    upgraded = 0
+    for row in response.data or []:
+        if not isinstance(row, dict):
+            continue
+        chat_id = row.get("chat_id")
+        raw_val = row.get("gemini_api_key")
+        if not isinstance(chat_id, int) or not isinstance(raw_val, str) or not raw_val:
+            continue
+        if is_encrypted_api_key(raw_val):
+            plaintext, needs_reenc = decrypt_api_key(raw_val)
+            if not needs_reenc or not plaintext:
+                continue
+            new_ciphertext = encrypt_api_key(plaintext)
+        else:
+            new_ciphertext = encrypt_api_key(raw_val)
+
+        await (
+            supabase_client.table("user_settings")
+            .update({"gemini_api_key": new_ciphertext})
+            .eq("chat_id", chat_id)
+            .execute()
+        )
+        upgraded += 1
+    logger.info(f"Encrypted {upgraded} user API key row(s) in Supabase.")
+    return upgraded
 
 
 async def get_history_from_db(

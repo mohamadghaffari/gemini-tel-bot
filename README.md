@@ -25,7 +25,7 @@ An advanced, **agentic Telegram bot** built with Python and the **Google Agent D
 *   **⚡ Real-Time Telegram Streaming & Native UX:** Streams partial responses live via Telegram's `sendMessageDraft` API + ADK `StreamingMode.SSE`, registers native `/` slash command menus (`setMyCommands`), reacts with `👀` while processing (`setMessageReaction`), and sends context-aware chat actions (`upload_photo`, `record_voice`, `typing`).
 *   **📸🎙️📄 Full Multimodal Input:** Send text, URLs, photos (for Q&A or direct editing), **voice notes / audio files**, and **PDFs / code / text documents**.
 *   **💾 Conversation History:** Maintains context in Supabase across turns, including text, media placeholders, and tool usage.
-*   **🔑 User API Keys & ⚙️ 2-Column Model Picker:** Manage personal Gemini API keys and switch models via a clean 2-column inline button menu with active-model indicators.
+*   **🔑 Encrypted User API Keys & ⚙️ 2-Column Model Picker:** Personal Gemini API keys are entered over HTTPS in the Mini App (never saved in Telegram chat history), validated before saving, and **encrypted at rest (Fernet/AES)** with a server-only secret (`API_KEY_ENCRYPTION_SECRET`) before storage in Supabase.
 *   **🚀 Flexible Deployment:** Supports both **Webhook** mode (FastAPI + Uvicorn + Caddy auto-HTTPS) and **Long Polling** mode.
 *   **💅 Rich Formatting (via [telegramify-markdown 1.4+](https://github.com/sudoskys/telegramify-markdown/)):**
     *   Entity-based formatting (`to_telebot_entities`) with `MarkdownV2` fallback.

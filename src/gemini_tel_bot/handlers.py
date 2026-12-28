@@ -14,6 +14,7 @@ from .config import (
     VOICE_MODEL,
     WEBAPP_BASE_URL,
 )
+from .crypto import mask_api_key
 from .db import (
     clear_history_in_db,
     get_supabase_client,
@@ -23,7 +24,9 @@ from .db import (
 from .gemini_utils import (
     MODEL_DISPLAY_METADATA,
     fetch_available_models_for_user,
+    invalidate_cached_client,
     normalize_or_fallback_model_name,
+    validate_gemini_api_key,
 )
 from .helpers import (
     check_ai_client,
@@ -282,10 +285,47 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     async def handle_set_api_key_command(
         message: telebot_types.Message, bot_for_reply: AsyncTeleBot
     ) -> None:
-        """Handles the /set_api_key command, prompting user for their key."""
+        """Handles /set_api_key — directs users to the secure HTTPS Mini App when available."""
         chat_id = message.chat.id
         logger.info(f"User {chat_id} called /set_api_key")
 
+        # Prefer the HTTPS Mini App password field so raw keys never enter Telegram chat history.
+        if WEBAPP_BASE_URL:
+            user_temp_state.pop(chat_id, None)
+            secure_text = (
+                "🔒 *Set Your Personal Gemini API Key Securely*\n\n"
+                "For your privacy, please enter your key in the HTTPS *Gemini Studio* panel "
+                "rather than pasting it into Telegram chat history\\.\n\n"
+                "• Sent directly over HTTPS \\(never stored in chat messages\\)\n"
+                "• Validated with Google and *encrypted at rest* before saving\n"
+                "• Clear or revoke anytime with 1 tap or `/clear_api_key`\n\n"
+                "Need a key? Create one in [Google AI Studio](https://aistudio.google.com/app/apikey)\\."
+            )
+            markup = telebot_types.InlineKeyboardMarkup()
+            markup.add(
+                telebot_types.InlineKeyboardButton(
+                    "🔒 Open Secure API Key Settings",
+                    web_app=telebot_types.WebAppInfo(
+                        url=f"{WEBAPP_BASE_URL}/app?tab=persona#api-key"
+                    ),
+                )
+            )
+            try:
+                await bot_for_reply.reply_to(
+                    message,
+                    secure_text,
+                    parse_mode="MarkdownV2",
+                    disable_web_page_preview=True,
+                    reply_markup=markup,
+                )
+            except Exception as e:
+                logger.error(
+                    f"Failed to send secure set_api_key Mini App prompt to {chat_id}: {e}",
+                    exc_info=True,
+                )
+            return
+
+        # Fallback for local polling deployments without a public Mini App HTTPS URL:
         user_temp_state[chat_id] = {"awaiting_api_key": True}
 
         instructions = (
@@ -294,7 +334,7 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             "1. Go to [https://aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey)\n"
             "2. Create a new API key \\(or use an existing one\\)\\. \n"
             "3. Copy the key and paste it into a reply message here\\. \n"
-            "*(Your API key will be stored securely and used only for your interactions. Setting a new key resets chat history and message count)* \n"
+            "*(Your message will be deleted immediately after saving, and your key is encrypted at rest before storage. Setting a new key resets chat history and message count.)* \n"
             "Send `/cancel` to abort."
         )
         try:
@@ -373,12 +413,14 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 )
             return
 
+        old_key = user_settings.get("gemini_api_key")
         if await save_user_settings_to_db(
             chat_id,
             api_key=None,
             model_name=user_settings.get("selected_model", DEFAULT_MODEL_NAME),
             message_count=0,
         ):
+            invalidate_cached_client(old_key)
             clear_adk_session(chat_id)
             await clear_history_in_db(chat_id)
             reply_text = "Cleared your custom API key\\. Using the bot's default key now\\. Your chat history has been reset\\."
@@ -761,13 +803,10 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         api_key_status = "Using bot's default API key"
         custom_api_key: str | None = user_settings.get("gemini_api_key")
         if custom_api_key is not None:
-            if len(custom_api_key) >= 8:
-                key_masked = f"{custom_api_key[:4]}...{custom_api_key[-4:]}"
-            elif len(custom_api_key) > 0:
-                key_masked = f"{custom_api_key[:1]}... (too short to fully mask)"
-            else:
-                key_masked = "(empty key set)"
-            api_key_status = f"Using your custom API key: `{key_masked}`"
+            key_masked = mask_api_key(custom_api_key) or "(empty key set)"
+            api_key_status = (
+                f"Using your custom API key: `{key_masked}` \\(🔒 encrypted at rest\\)"
+            )
         elif not GOOGLE_API_KEY:
             api_key_status = "No API key available\\. Bot's default is missing, and you haven't set your own.\nPlease use /set_api_key to provide your key."
 
@@ -1046,12 +1085,25 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         if user_temp_state.get(chat_id, {}).get("awaiting_api_key"):
             api_key_input = message.text.strip() if message.text else ""
             user_temp_state.pop(chat_id, None)  # Clear state
+            thread_id = get_message_thread_id(message)
+
+            # Immediately delete the user's message so the raw key doesn't stay in Telegram history.
+            msg_deleted = False
+            try:
+                await bot_instance.delete_message(chat_id, message.message_id)
+                msg_deleted = True
+            except Exception as del_err:
+                logger.warning(
+                    f"Could not delete API key chat message for {chat_id}: {del_err}"
+                )
 
             if not api_key_input:
                 try:
-                    await bot_instance.reply_to(
-                        message,
+                    await bot_instance.send_message(
+                        chat_id,
                         "API key cannot be empty. Please try `/set_api_key` again.",
+                        parse_mode="Markdown",
+                        message_thread_id=thread_id,
                     )
                 except Exception as e:
                     logger.error(
@@ -1059,10 +1111,27 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                     )
                 return
 
+            is_valid, validation_error = await validate_gemini_api_key(api_key_input)
+            if not is_valid:
+                try:
+                    await bot_instance.send_message(
+                        chat_id,
+                        f"❌ {validation_error}\nPlease try `/set_api_key` again.",
+                        parse_mode="Markdown",
+                        message_thread_id=thread_id,
+                    )
+                except Exception as e:
+                    logger.error(
+                        f"Failed to send invalid API key message to {chat_id}: {e}"
+                    )
+                return
+
             current_settings = await get_user_settings_from_db(chat_id)
             current_model: str = DEFAULT_MODEL_NAME
+            old_key: str | None = None
             if current_settings:
                 current_model = current_settings["selected_model"]
+                old_key = current_settings.get("gemini_api_key")
 
             if await save_user_settings_to_db(
                 chat_id,
@@ -1070,21 +1139,31 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 model_name=current_model,
                 message_count=0,
             ):
+                invalidate_cached_client(old_key)
                 clear_adk_session(chat_id)
                 await clear_history_in_db(chat_id)
-                reply_text = (
-                    f"API key set successfully \\(ending with `...{api_key_input[-4:]}`\\)\\. "
-                    f"Your chat history and message count have been reset\\."
+                masked = mask_api_key(api_key_input) or "****"
+                del_note = (
+                    " Your message was deleted from chat history\\."
+                    if msg_deleted
+                    else " Tip: please delete the message containing your key from chat history\\."
                 )
-                logger.info(f"User {chat_id} API key set successfully.")
+                reply_text = (
+                    f"🔒 API key validated and saved \\(encrypted at rest, `{masked}`\\)\\."
+                    f"{del_note} Your chat history and message count have been reset\\."
+                )
+                logger.info(f"User {chat_id} API key validated and encrypted.")
             else:
                 reply_text = (
                     "Failed to save your API key in the database\\. Please try again\\."
                 )
                 logger.error(f"Failed to save API key for {chat_id}.")
             try:
-                await bot_instance.reply_to(
-                    message, reply_text, parse_mode="MarkdownV2"
+                await bot_instance.send_message(
+                    chat_id,
+                    reply_text,
+                    parse_mode="MarkdownV2",
+                    message_thread_id=thread_id,
                 )
             except Exception as e:
                 logger.error(

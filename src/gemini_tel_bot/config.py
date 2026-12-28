@@ -36,6 +36,10 @@ WEBAPP_BASE_URL: str | None = _derive_webapp_base_url()
 # This will be imported and used by other modules if a user-specific key isn't provided.
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 
+# Dedicated secret used to encrypt user-supplied API keys at rest in Supabase (Fernet/AES).
+# Generate one with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+API_KEY_ENCRYPTION_SECRET = os.getenv("API_KEY_ENCRYPTION_SECRET")
+
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 

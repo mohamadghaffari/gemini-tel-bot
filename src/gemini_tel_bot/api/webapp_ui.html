@@ -554,15 +554,15 @@
       <textarea id="customPromptInput" rows="5" maxlength="1500" placeholder="Optional instructions for how Gemini should respond to you (tone, language, role, formatting)..."></textarea>
     </div>
 
-    <div class="card">
+    <div id="api-key" class="card">
       <div class="card-title">
         <span>🔑 Personal Gemini API Key</span>
         <span id="keyStatusBadge" class="muted">Default key</span>
       </div>
-      <p class="muted" style="margin:0 0 8px;">Your key is sent over HTTPS directly—never saved in your Telegram chat history.</p>
+      <p class="muted" style="margin:0 0 8px;">🔒 Sent over HTTPS, validated with Google, and <b>encrypted at rest</b> (never shown again or stored in chat history). Clear anytime with 1 tap.</p>
       <input type="password" id="apiKeyInput" placeholder="Paste AIzaSy... key to override default" autocomplete="off" />
       <div class="btn-row">
-        <button id="saveKeyBtn" class="btn" type="button">Save Key</button>
+        <button id="saveKeyBtn" class="btn" type="button">🔒 Validate & Save Key</button>
         <button id="clearKeyBtn" class="btn btn-danger" type="button" style="width:auto;">Clear</button>
       </div>
     </div>
@@ -740,18 +740,40 @@
       return data;
     }
 
+    function activateTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tab);
+      });
+      document.querySelectorAll(".panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `tab-${tab}`);
+      });
+      document.getElementById("saveBar").style.display = tab === "studio" ? "none" : "block";
+    }
+
     // Tab switching
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         haptic("light");
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-        btn.classList.add("active");
-        const tab = btn.dataset.tab;
-        document.getElementById(`tab-${tab}`).classList.add("active");
-        document.getElementById("saveBar").style.display = tab === "studio" ? "none" : "block";
+        activateTab(btn.dataset.tab);
       });
     });
+
+    // Honor deep links such as /app?tab=persona#api-key
+    (function applyInitialDeepLink() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const tabParam = params.get("tab");
+        if (tabParam && ["settings", "persona", "studio"].includes(tabParam)) {
+          activateTab(tabParam);
+        }
+        if (window.location.hash === "#api-key") {
+          setTimeout(() => {
+            const el = document.getElementById("api-key");
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 250);
+        }
+      } catch (_) {}
+    })();
 
     function renderModels() {
       const grid = document.getElementById("modelGrid");
@@ -1030,7 +1052,7 @@
         document.getElementById("customPromptInput").value = state.custom_system_prompt;
         updatePromptCounter();
         document.getElementById("keyStatusBadge").textContent = data.has_custom_api_key
-          ? `Custom (${data.api_key_masked})`
+          ? `🔒 Encrypted (${data.api_key_masked})`
           : "Bot default key";
 
         renderModels();
@@ -1073,18 +1095,24 @@
     });
 
     document.getElementById("saveKeyBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("saveKeyBtn");
       const keyVal = document.getElementById("apiKeyInput").value.trim();
       if (!keyVal) return showToast("Paste a Gemini API key first", true);
+      btn.disabled = true;
+      btn.textContent = "🔒 Validating & encrypting...";
       try {
         const res = await apiFetch("/api/webapp/settings", {
           method: "POST",
           body: JSON.stringify({ gemini_api_key: keyVal })
         });
         document.getElementById("apiKeyInput").value = "";
-        document.getElementById("keyStatusBadge").textContent = `Custom (${res.api_key_masked})`;
-        showToast("API key saved securely!");
+        document.getElementById("keyStatusBadge").textContent = `🔒 Encrypted (${res.api_key_masked})`;
+        showToast("API key validated & encrypted!");
       } catch (err) {
         showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔒 Validate & Save Key";
       }
     });
 
