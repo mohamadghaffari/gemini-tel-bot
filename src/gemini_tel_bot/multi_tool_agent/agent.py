@@ -57,8 +57,10 @@ class TelegramBotAgent:
         model_name: str = DEFAULT_MODEL_NAME,
         api_key: str | None = None,
         thinking_level: str = "auto",
+        thread_id: int | None = None,
     ):
         self.chat_id = chat_id
+        self.thread_id = thread_id
         self.raw_model_name = model_name
         self.current_model_name = model_name.replace("models/", "")
         self.thinking_level = (
@@ -164,8 +166,10 @@ class TelegramBotAgent:
 
     # --- Wrapper Methods for Tools ---
     async def get_chat_history(self) -> str:
-        """Retrieves recent chat history for the current conversation."""
-        return await get_chat_history_impl(chat_id=self.chat_id)
+        """Retrieves recent chat history for the current conversation thread."""
+        return await get_chat_history_impl(
+            chat_id=self.chat_id, thread_id=self.thread_id
+        )
 
     async def generate_speech(self, text_to_speak: str) -> dict[str, Any]:
         """Generates speech from text using Google's Text-to-Speech API.
@@ -207,6 +211,7 @@ class TelegramBotAgent:
             api_key_for_tool=self.effective_google_api_key,
             chat_id=self.chat_id,
             use_uploaded_photo=use_uploaded_photo,
+            thread_id=self.thread_id,
         )
 
     async def generate_music(self, prompt: str) -> dict[str, Any]:
@@ -299,7 +304,9 @@ class TelegramBotAgent:
             return False
 
 
-_agent_instances_cache: dict[tuple[int, str, str | None, str], TelegramBotAgent] = {}
+_agent_instances_cache: dict[
+    tuple[int, int, str, str | None, str], TelegramBotAgent
+] = {}
 
 
 def get_or_create_agent(
@@ -307,6 +314,7 @@ def get_or_create_agent(
     model_name: str,
     api_key: str | None,
     thinking_level: str | None = None,
+    thread_id: int | None = None,
 ) -> TelegramBotAgent | None:
     """
     Retrieves an existing TelegramBotAgent instance or creates a new one.
@@ -319,7 +327,13 @@ def get_or_create_agent(
         if thinking_level in VALID_THINKING_LEVELS
         else get_chat_thinking_level(chat_id)
     )
-    agent_cache_key = (chat_id, normalized_model_name, api_key, effective_thinking)
+    agent_cache_key = (
+        chat_id,
+        thread_id or 0,
+        normalized_model_name,
+        api_key,
+        effective_thinking,
+    )
 
     if agent_cache_key in _agent_instances_cache:
         agent_instance = _agent_instances_cache[agent_cache_key]
@@ -358,6 +372,7 @@ def get_or_create_agent(
             model_name=model_name,
             api_key=api_key,
             thinking_level=effective_thinking,
+            thread_id=thread_id,
         )
         _agent_instances_cache[agent_cache_key] = agent_instance
         return agent_instance

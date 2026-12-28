@@ -20,7 +20,12 @@ from .db import (
     save_user_settings_to_db,
 )
 from .gemini_utils import fetch_available_models_for_user
-from .helpers import check_ai_client, check_db_and_settings, split_and_send_message
+from .helpers import (
+    check_ai_client,
+    check_db_and_settings,
+    get_message_thread_id,
+    split_and_send_message,
+)
 from .multi_tool_agent.agent import (
     VALID_THINKING_LEVELS,
     get_chat_thinking_level,
@@ -94,11 +99,14 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             "• 🗣️ Native Text-to-Speech (Gemini 3.8 TTS)\n"
             "• 🌦️ Weather Forecasts & 📊 Mermaid Diagrams\n\n"
             "Available commands:\n"
+            "/new [title] - Start a new conversation thread\n"
+            "/rename <title> - Rename the current conversation thread\n"
+            "/delete_chat - Delete the current conversation thread\n"
             "/select_model - Choose a Gemini 4 / 3 / Gemma model\n"
             "/thinking - Adjust AI reasoning depth (Auto / Minimal / Low / Medium / High)\n"
             "/list_models - List all available models\n"
             "/current_settings - Show active model, thinking level & API status\n"
-            "/reset - Clear conversation history\n"
+            "/reset - Clear history in this conversation\n"
             "/set_api_key - Set your personal Gemini API key\n"
             "/clear_api_key - Revert to the bot's default API key\n"
             "/help - Show this message"
@@ -114,9 +122,10 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     async def handle_reset(
         message: telebot_types.Message, bot_for_reply: AsyncTeleBot
     ) -> None:
-        """Handles the /reset command to clear chat history."""
+        """Handles the /reset command to clear chat history for the current thread."""
         chat_id = message.chat.id
-        logger.info(f"User {chat_id} called /reset")
+        thread_id = get_message_thread_id(message)
+        logger.info(f"User {chat_id} called /reset (thread_id={thread_id})")
 
         # Check DB connection first
         if not await get_supabase_client():
@@ -131,12 +140,17 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             logger.error(f"/reset failed for {chat_id}: Supabase client not available.")
             return
 
-        # Attempt to clear history
-        clear_adk_session(chat_id)
-        if await clear_history_in_db(chat_id):
+        # Clear only the current conversation thread's session & history
+        clear_adk_session(chat_id, thread_id=thread_id)
+        if await clear_history_in_db(chat_id, thread_id=thread_id):
             try:
-                await bot_for_reply.reply_to(message, "Chat history cleared.")
-                logger.info(f"User {chat_id} /reset completed.")
+                scope_label = (
+                    "This conversation's history has been cleared."
+                    if thread_id
+                    else "Chat history cleared."
+                )
+                await bot_for_reply.reply_to(message, scope_label)
+                logger.info(f"User {chat_id} /reset completed (thread_id={thread_id}).")
             except Exception as e:
                 logger.error(f"Failed to send /reset confirmation to {chat_id}: {e}")
         else:
@@ -146,8 +160,124 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 )
             except Exception as e:
                 logger.error(f"Failed to send /reset failure message to {chat_id}: {e}")
-            # clear_history_in_db already logs the DB error
             logger.error(f"/reset failed for {chat_id}: DB operation failed.")
+
+    async def handle_new_chat(
+        message: telebot_types.Message, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles /new [optional title] to create a fresh Telegram conversation thread."""
+        chat_id = message.chat.id
+        raw_text = (message.text or "").strip()
+        parts = raw_text.split(maxsplit=1)
+        custom_title = (
+            parts[1].strip()[:60] if len(parts) > 1 and parts[1].strip() else ""
+        )
+        topic_title = custom_title or "💬 New Chat"
+        logger.info(f"User {chat_id} called /new (title='{topic_title}')")
+
+        try:
+            topic = await bot_for_reply.create_forum_topic(
+                chat_id=chat_id, name=topic_title
+            )
+            new_thread_id = topic.message_thread_id
+            greeting = (
+                f"✨ Started new conversation: **{topic_title}**\n\n"
+                "Send your first message here—I'll keep this thread's memory completely separate from your other chats!"
+                if custom_title
+                else "✨ Started a new conversation!\n\n"
+                "Send your first message here—I'll automatically name this thread and keep its memory separate from your other chats."
+            )
+            await bot_for_reply.send_message(
+                chat_id,
+                greeting,
+                message_thread_id=new_thread_id,
+                parse_mode="Markdown",
+            )
+            logger.info(
+                f"Created new Telegram topic for chat {chat_id}: thread_id={new_thread_id}, title='{topic_title}'"
+            )
+        except Exception as e:
+            logger.warning(f"Failed to create forum topic for chat {chat_id}: {e}")
+            await bot_for_reply.reply_to(
+                message,
+                "Could not create a new thread here. Make sure **Threaded Mode** is enabled for this bot in `@BotFather` "
+                "(*Bot Settings → Threaded Mode*), or use `/reset` to start fresh in this chat.",
+                parse_mode="Markdown",
+            )
+
+    async def handle_rename_chat(
+        message: telebot_types.Message, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles /rename <new title> to rename the current conversation thread."""
+        chat_id = message.chat.id
+        thread_id = get_message_thread_id(message)
+        if not thread_id:
+            await bot_for_reply.reply_to(
+                message,
+                "Use `/rename <new title>` inside a conversation thread (or start one with `/new`).",
+                parse_mode="Markdown",
+            )
+            return
+
+        raw_text = (message.text or "").strip()
+        parts = raw_text.split(maxsplit=1)
+        new_title = parts[1].strip()[:60] if len(parts) > 1 else ""
+        if not new_title:
+            await bot_for_reply.reply_to(
+                message,
+                "Please provide a title, e.g.: `/rename Berlin Trip Plan`",
+                parse_mode="Markdown",
+            )
+            return
+
+        try:
+            await bot_for_reply.edit_forum_topic(
+                chat_id=chat_id, message_thread_id=thread_id, name=new_title
+            )
+            await bot_for_reply.reply_to(
+                message,
+                f"Renamed this conversation to **{new_title}**.",
+                parse_mode="Markdown",
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to rename topic (chat={chat_id}, thread={thread_id}): {e}"
+            )
+            await bot_for_reply.reply_to(
+                message, "Sorry, I couldn't rename this conversation thread."
+            )
+
+    async def handle_delete_chat(
+        message: telebot_types.Message, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles /delete_chat to wipe history and delete the current conversation thread."""
+        chat_id = message.chat.id
+        thread_id = get_message_thread_id(message)
+        if not thread_id:
+            await bot_for_reply.reply_to(
+                message,
+                "You can't delete the main chat—use `/reset` to clear its history, or run `/delete_chat` inside a topic thread.",
+                parse_mode="Markdown",
+            )
+            return
+
+        clear_adk_session(chat_id, thread_id=thread_id)
+        await clear_history_in_db(chat_id, thread_id=thread_id)
+        try:
+            await bot_for_reply.delete_forum_topic(
+                chat_id=chat_id, message_thread_id=thread_id
+            )
+            logger.info(
+                f"Deleted topic and cleared history for chat={chat_id}, thread={thread_id}."
+            )
+        except Exception as e:
+            logger.warning(
+                f"Failed to delete forum topic (chat={chat_id}, thread={thread_id}): {e}"
+            )
+            await bot_for_reply.reply_to(
+                message,
+                "Cleared this thread's history, but Telegram didn't allow deleting the topic automatically.",
+            )
 
     async def handle_set_api_key_command(
         message: telebot_types.Message, bot_for_reply: AsyncTeleBot
@@ -274,7 +404,8 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     ) -> None:
         """Handles /list_models command to list available generative models."""
         chat_id = message.chat.id
-        logger.info(f"User {chat_id} called /list_models")
+        thread_id = get_message_thread_id(message)
+        logger.info(f"User {chat_id} called /list_models (thread={thread_id})")
 
         user_settings = await check_db_and_settings(chat_id, message, bot_for_reply)
         if not user_settings:
@@ -286,17 +417,21 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
         if not ai_client:
             # Send note only if AI client check failed (helper handles initial reply)
             await bot_for_reply.send_message(
-                chat_id, "Note: Could not fetch model list...", parse_mode="MarkdownV2"
+                chat_id,
+                "Note: Could not fetch model list...",
+                parse_mode="MarkdownV2",
+                message_thread_id=thread_id,
             )
             return
 
         try:
             await bot_for_reply.send_message(
-                chat_id, "Fetching available models (this might take a moment)..."
+                chat_id,
+                "Fetching available models (this might take a moment)...",
+                message_thread_id=thread_id,
             )
         except Exception as e:
             logger.error(f"Failed to send 'Fetching models' message to {chat_id}: {e}")
-            # Proceed anyway, but log the error
 
         models_info_list = await fetch_available_models_for_user(user_settings)
 
@@ -306,6 +441,7 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                     chat_id,
                     "Could not fetch available models with your current API key\\. Check `/current_settings` or try `/set_api_key`\\.",
                     parse_mode="MarkdownV2",
+                    message_thread_id=thread_id,
                 )
             except Exception as e:
                 logger.error(
@@ -319,6 +455,7 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                     chat_id,
                     "No generative models found with your current API key\\.",
                     parse_mode="MarkdownV2",
+                    message_thread_id=thread_id,
                 )
             except Exception as e:
                 logger.error(
@@ -358,7 +495,8 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     ) -> None:
         """Handles /select_model command, presenting models as inline buttons."""
         chat_id = message.chat.id
-        logger.info(f"User {chat_id} called /select_model")
+        thread_id = get_message_thread_id(message)
+        logger.info(f"User {chat_id} called /select_model (thread={thread_id})")
 
         user_settings = await check_db_and_settings(chat_id, message, bot_for_reply)
         if not user_settings:
@@ -371,7 +509,9 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
 
         try:
             await bot_for_reply.send_message(
-                chat_id, "Fetching available models to display as buttons..."
+                chat_id,
+                "Fetching available models to display as buttons...",
+                message_thread_id=thread_id,
             )
         except Exception as e:
             logger.error(f"Failed to send 'Fetching models' message to {chat_id}: {e}")
@@ -563,11 +703,10 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
                 chat_id,
                 api_key=current_api_key,
                 model_name=model_name_from_callback,
-                message_count=0,  # Reset count
+                message_count=user_settings.get("message_count", 0),
             ):
                 clear_adk_session(chat_id)
-                await clear_history_in_db(chat_id)  # Clear history on model change
-                response_text = f"Model set to `{model_name_from_callback}` successfully\\! Your chat history has been reset\\."
+                response_text = f"Model switched to `{model_name_from_callback}` successfully\\! Your conversation threads are preserved\\."
                 logger.info(
                     f"User {chat_id} set model to {model_name_from_callback} completed via callback."
                 )
@@ -792,6 +931,18 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     async def reset_wrapper(message: telebot_types.Message) -> None:
         await handle_reset(message, bot_instance)
 
+    @bot_instance.message_handler(commands=["new"])
+    async def new_chat_wrapper(message: telebot_types.Message) -> None:
+        await handle_new_chat(message, bot_instance)
+
+    @bot_instance.message_handler(commands=["rename"])
+    async def rename_chat_wrapper(message: telebot_types.Message) -> None:
+        await handle_rename_chat(message, bot_instance)
+
+    @bot_instance.message_handler(commands=["delete_chat"])
+    async def delete_chat_wrapper(message: telebot_types.Message) -> None:
+        await handle_delete_chat(message, bot_instance)
+
     @bot_instance.message_handler(commands=["set_api_key"])
     async def set_api_key_wrapper(message: telebot_types.Message) -> None:
         await handle_set_api_key_command(message, bot_instance)
@@ -907,6 +1058,22 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     )
     async def thinking_selection_wrapper(call: telebot_types.CallbackQuery) -> None:
         await handle_thinking_selection_callback(call, bot_instance)
+
+    @bot_instance.message_handler(
+        content_types=[
+            "forum_topic_created",
+            "forum_topic_edited",
+            "forum_topic_closed",
+            "forum_topic_reopened",
+            "general_forum_topic_hidden",
+            "general_forum_topic_unhidden",
+        ]
+    )
+    async def forum_topic_service_wrapper(message: telebot_types.Message) -> None:
+        """Silently acknowledge Telegram Threaded Mode / Forum Topic service events."""
+        logger.debug(
+            f"Forum topic service event ({message.content_type}) in chat {message.chat.id}, thread={get_message_thread_id(message)}"
+        )
 
     # --- Catch-all Handler ---
     @bot_instance.message_handler(

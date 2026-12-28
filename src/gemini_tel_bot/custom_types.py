@@ -23,6 +23,7 @@ class ModelInfo(TypedDict):
 
 class AIInteractionContext(TypedDict):
     chat_id: int
+    thread_id: Optional[int]
     user_id_for_agent: str
     session_id_for_agent: str
     model_for_agent: str

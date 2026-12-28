@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import logging
 from time import time
@@ -24,6 +25,25 @@ from .gemini_utils import normalize_or_fallback_model_name
 
 logger = logging.getLogger(__name__)
 _cached_supabase_client: AsyncClient | None = None
+
+
+def get_history_storage_key(chat_id: int, thread_id: int | None = None) -> int:
+    """
+    Computes the BIGINT storage key for chat_history in Supabase.
+    - For the default/General chat (thread_id is None or 0), returns chat_id directly
+      for 100% backwards compatibility with existing rows.
+    - For Telegram Threaded Mode topics (thread_id > 0), derives a deterministic
+      negative 63-bit BIGINT unique to (chat_id, thread_id), requiring no DB schema migration.
+    """
+    if not thread_id:
+        return chat_id
+    digest = hashlib.blake2b(
+        f"thread:{chat_id}:{thread_id}".encode("utf-8"), digest_size=8
+    ).digest()
+    positive_63 = int.from_bytes(digest, "big") & 0x7FFFFFFFFFFFFFFF
+    if positive_63 == 0:
+        positive_63 = 1
+    return -positive_63
 
 
 async def get_supabase_client() -> AsyncClient | None:
@@ -171,9 +191,14 @@ async def save_user_settings_to_db(
         return False
 
 
-async def get_history_from_db(chat_id: int) -> list[HistoryTurn] | None:
-    """Fetches chat history content for a user from Supabase (async)."""
-    logger.info(f"Fetching history for {chat_id} from Supabase (async)...")
+async def get_history_from_db(
+    chat_id: int, thread_id: int | None = None
+) -> list[HistoryTurn] | None:
+    """Fetches chat history content for a user/thread from Supabase (async)."""
+    storage_key = get_history_storage_key(chat_id, thread_id)
+    logger.info(
+        f"Fetching history for {chat_id} (thread={thread_id}, key={storage_key}) from Supabase (async)..."
+    )
     supabase_client = await get_supabase_client()
     if not supabase_client:
         logger.error("get_history_from_db failed: Supabase client not available.")
@@ -184,7 +209,7 @@ async def get_history_from_db(chat_id: int) -> list[HistoryTurn] | None:
         response = await (
             supabase_client.table("chat_history")
             .select("role, parts_json, turn_index")
-            .eq("chat_id", chat_id)
+            .eq("chat_id", storage_key)
             .order("turn_index")
             .execute()
         )
@@ -317,10 +342,12 @@ async def save_turn_to_db(
     turn_index: int,
     role: str | None,
     parts: list[genai_types.Part] | None,
+    thread_id: int | None = None,
 ) -> bool:
     """Saves a user or model turn to chat_history using Supabase (UPSERTs, async)."""
+    storage_key = get_history_storage_key(chat_id, thread_id)
     logger.info(
-        f"Saving turn {turn_index} for {chat_id} ({role}) to Supabase (async)..."
+        f"Saving turn {turn_index} for {chat_id} (thread={thread_id}, {role}) to Supabase (async)..."
     )
     supabase_client = await get_supabase_client()
     if not supabase_client:
@@ -412,7 +439,7 @@ async def save_turn_to_db(
 
     try:
         data_to_save = {
-            "chat_id": chat_id,
+            "chat_id": storage_key,
             "turn_index": turn_index,
             "role": role,
             "parts_json": parts_json_to_store,
@@ -445,9 +472,12 @@ async def save_turn_to_db(
         return False
 
 
-async def clear_history_in_db(chat_id: int) -> bool:
-    """Clears chat history for a user in Supabase (async)."""
-    logger.info(f"Clearing history for {chat_id} in Supabase (async)...")
+async def clear_history_in_db(chat_id: int, thread_id: int | None = None) -> bool:
+    """Clears chat history for a user/thread in Supabase (async)."""
+    storage_key = get_history_storage_key(chat_id, thread_id)
+    logger.info(
+        f"Clearing history for {chat_id} (thread={thread_id}, key={storage_key}) in Supabase (async)..."
+    )
     supabase_client = await get_supabase_client()
     if not supabase_client:
         logger.error("Cannot clear history, Supabase client not available.")
@@ -458,7 +488,7 @@ async def clear_history_in_db(chat_id: int) -> bool:
         response = await (
             supabase_client.table("chat_history")
             .delete()
-            .eq("chat_id", chat_id)
+            .eq("chat_id", storage_key)
             .execute()
         )
         end_time = time() - start_time

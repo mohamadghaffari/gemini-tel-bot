@@ -19,6 +19,7 @@ An advanced, **agentic Telegram bot** built with Python and the **Google Agent D
 *   **🤖 Agentic AI Core (Google ADK 2.17+):** Built with the Google Agent Development Kit (`google-adk`), enabling multi-agent `AgentTool` orchestration, `BuiltInPlanner` reasoning control, SSE streaming, and an extensible tool architecture.
 *   **🌐 Latest Gemini 4 & Gemma 4 Models:** Supports **Gemini 4 Neon**, **Gemini 4 Helium** (default), **Gemini 4 Hydrogen**, **Gemini 4 Carbon**, **Gemini 3.8 Flash**, **Gemini 3.1 Pro**, and **Gemma 4**, with automatic fallback from retired models.
 *   **🧠 Configurable Thinking Depth (`/thinking`):** Tune Gemini 4 / 3 reasoning effort on the fly (`Auto`, `Minimal`, `Low`, `Medium`, `High`) powered by ADK `BuiltInPlanner` and `ThinkingConfig`.
+*   **🗂️ Multi-Conversation Threaded Mode (Native Telegram Topics):** Enable **Threaded Mode** in `@BotFather` (*Bot Settings → Threaded Mode*) for a ChatGPT-style sidebar of separate conversation tabs right inside Telegram! Each topic keeps isolated AI memory, photo-editing context, and Supabase history (auto-rehydrated across restarts), with automatic AI topic naming after your first message plus `/new`, `/rename`, and `/delete_chat`.
 *   **⚡ Real-Time Telegram Streaming & Native UX:** Streams partial responses live via Telegram's `sendMessageDraft` API + ADK `StreamingMode.SSE`, registers native `/` slash command menus (`setMyCommands`), reacts with `👀` while processing (`setMessageReaction`), and sends context-aware chat actions (`upload_photo`, `record_voice`, `typing`).
 *   **📸🎙️📄 Full Multimodal Input:** Send text, URLs, photos (for Q&A or direct editing), **voice notes / audio files**, and **PDFs / code / text documents**.
 *   **💾 Conversation History:** Maintains context in Supabase across turns, including text, media placeholders, and tool usage.
@@ -279,12 +280,15 @@ Start a chat with your bot on Telegram (either the local test instance or the de
 *   Send text messages or photos with captions to chat with the AI.
 *   Look out for formatted responses, code sent as files, and rendered Mermaid diagrams!
 *   Use commands:
+    *   `/new [title]`: Start a new conversation thread (Threaded Mode).
+    *   `/rename <title>`: Rename the current conversation thread.
+    *   `/delete_chat`: Clear history and delete the current conversation thread.
     *   `/start` or `/help`: Show welcome message and commands list.
-    *   `/select_model`: Choose a Gemini 4 / 3 / Gemma model via inline buttons.
+    *   `/select_model`: Choose a Gemini 4 / 3 / Gemma model via inline buttons (preserves your threads!).
     *   `/thinking`: Adjust AI reasoning depth (`auto`, `minimal`, `low`, `medium`, `high`).
     *   `/list_models`: List models available with your current API key.
     *   `/current_settings`: Show your current model, thinking depth, and API configuration.
-    *   `/reset`: Clear your chat history.
+    *   `/reset`: Clear history in the current conversation thread.
     *   `/set_api_key`: Start setting your personal Gemini API key.
     *   `/clear_api_key`: Revert to the bot's default key.
 

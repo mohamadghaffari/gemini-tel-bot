@@ -24,26 +24,38 @@ from ..helpers import sanitize_filename
 
 logger = logging.getLogger(__name__)
 
-# Per-chat cache of the most recently uploaded user photo (bytes, mime_type) for image editing
-_latest_user_photo_cache: dict[int, tuple[bytes, str]] = {}
+# Per-chat/thread cache of the most recently uploaded user photo (bytes, mime_type) for image editing
+_latest_user_photo_cache: dict[tuple[int, int], tuple[bytes, str]] = {}
 
 
-def set_latest_user_photo(chat_id: int, image_bytes: bytes, mime_type: str) -> None:
-    """Caches the latest uploaded photo for a chat so image editing tools can reference it."""
-    _latest_user_photo_cache[chat_id] = (image_bytes, mime_type)
+def set_latest_user_photo(
+    chat_id: int,
+    image_bytes: bytes,
+    mime_type: str,
+    thread_id: int | None = None,
+) -> None:
+    """Caches the latest uploaded photo for a chat/thread so image editing tools can reference it."""
+    key = (chat_id, thread_id or 0)
+    _latest_user_photo_cache[key] = (image_bytes, mime_type)
     logger.info(
-        f"Cached latest user photo for chat_id {chat_id} ({len(image_bytes)} bytes, {mime_type})."
+        f"Cached latest user photo for chat_id {chat_id} (thread={thread_id}, {len(image_bytes)} bytes, {mime_type})."
     )
 
 
-def get_latest_user_photo(chat_id: int) -> tuple[bytes, str] | None:
-    """Retrieves the latest cached photo for a chat, if any."""
-    return _latest_user_photo_cache.get(chat_id)
+def get_latest_user_photo(
+    chat_id: int, thread_id: int | None = None
+) -> tuple[bytes, str] | None:
+    """Retrieves the latest cached photo for a chat/thread, if any."""
+    return _latest_user_photo_cache.get((chat_id, thread_id or 0))
 
 
-def clear_latest_user_photo(chat_id: int) -> None:
-    """Clears the cached photo for a chat."""
-    _latest_user_photo_cache.pop(chat_id, None)
+def clear_latest_user_photo(chat_id: int, thread_id: int | None = None) -> None:
+    """Clears the cached photo for a specific thread, or all threads in chat_id when thread_id is None."""
+    if thread_id is not None:
+        _latest_user_photo_cache.pop((chat_id, thread_id), None)
+    else:
+        for k in [k for k in _latest_user_photo_cache if k[0] == chat_id]:
+            _latest_user_photo_cache.pop(k, None)
 
 
 def get_current_time() -> str:
@@ -226,15 +238,17 @@ def get_weather(city: str, day_offset: int = 0) -> dict[str, Any]:
         return {"status": "success", "report": report}
 
 
-async def get_chat_history_impl(chat_id: int) -> str:
-    """Retrieves recent chat history for the current conversation."""
+async def get_chat_history_impl(chat_id: int, thread_id: int | None = None) -> str:
+    """Retrieves recent chat history for the current conversation thread."""
     if not isinstance(chat_id, int):
         logger.error(
             f"get_chat_history_impl tool: invalid chat_id type: {type(chat_id)} provided."
         )
         return "Error: Could not determine the chat to fetch history for (internal id issue)."
-    logger.info(f"Tool: get_chat_history_impl called for chat_id: {chat_id}")
-    history_turns = await get_history_from_db(chat_id)
+    logger.info(
+        f"Tool: get_chat_history_impl called for chat_id: {chat_id}, thread_id: {thread_id}"
+    )
+    history_turns = await get_history_from_db(chat_id, thread_id=thread_id)
     if not history_turns:
         return "No history found for this chat yet."
 
@@ -499,10 +513,11 @@ async def generate_image_impl(
     api_key_for_tool: str,
     chat_id: int | None = None,
     use_uploaded_photo: bool = False,
+    thread_id: int | None = None,
 ) -> dict[str, Any]:
     """Generates or edits an image based on a prompt (and optional user-uploaded photo) using Google's Gemini Image or Imagen API."""
     logger.info(
-        f"Tool: generate_image_impl called for prompt: '{prompt[:100]}...', chat_id={chat_id}, use_uploaded_photo={use_uploaded_photo}"
+        f"Tool: generate_image_impl called for prompt: '{prompt[:100]}...', chat_id={chat_id}, thread_id={thread_id}, use_uploaded_photo={use_uploaded_photo}"
     )
     if not prompt.strip():
         return {
@@ -530,7 +545,7 @@ async def generate_image_impl(
         mime_type: str = "image/png"
 
         cached_photo = (
-            get_latest_user_photo(chat_id)
+            get_latest_user_photo(chat_id, thread_id=thread_id)
             if (use_uploaded_photo and chat_id is not None)
             else None
         )

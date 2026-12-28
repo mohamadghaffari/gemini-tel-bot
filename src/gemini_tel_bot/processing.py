@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -6,6 +7,7 @@ from typing import Any, Callable, Coroutine
 
 from google import genai
 from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.events import Event
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.api_core.exceptions import (
@@ -33,6 +35,7 @@ from .gemini_utils import normalize_or_fallback_model_name
 from .helpers import (
     check_db_and_settings,
     check_message_limit_and_increment,
+    get_message_thread_id,
     send_chat_action_safe,
     set_message_reaction_safe,
     split_and_send_message,
@@ -64,17 +67,90 @@ _current_client_api_key_for_default_client: str | None = (
 _DRAFT_THROTTLE_SECONDS = 0.35
 
 
-def clear_adk_session(chat_id: int) -> None:
-    """Clears the in-memory ADK session and cached photo for the given chat_id."""
-    clear_latest_user_photo(chat_id)
-    session_id_str = str(chat_id)
+def make_adk_session_id(chat_id: int, thread_id: int | None = None) -> str:
+    """Returns a thread-scoped ADK session ID."""
+    return f"{chat_id}:{thread_id or 0}"
+
+
+def clear_adk_session(chat_id: int, thread_id: int | None = None) -> None:
+    """Clears the in-memory ADK session and cached photo for a specific thread (or all threads for chat_id if thread_id is None)."""
+    clear_latest_user_photo(chat_id, thread_id=thread_id)
     app_sessions = _adk_session_service.sessions.get(ADK_APP_NAME, {})
-    for user_id, user_sessions in list(app_sessions.items()):
-        if session_id_str in user_sessions:
-            user_sessions.pop(session_id_str, None)
-            logger.info(
-                f"Cleared ADK in-memory session for chat_id {chat_id} (user_id: {user_id})."
-            )
+    if thread_id is not None:
+        target_sid = make_adk_session_id(chat_id, thread_id)
+        for user_id, user_sessions in list(app_sessions.items()):
+            if target_sid in user_sessions:
+                user_sessions.pop(target_sid, None)
+                logger.info(
+                    f"Cleared ADK in-memory session '{target_sid}' (user_id: {user_id})."
+                )
+    else:
+        prefix = f"{chat_id}:"
+        legacy = str(chat_id)
+        for user_id, user_sessions in list(app_sessions.items()):
+            for sid in [
+                s for s in user_sessions if s == legacy or s.startswith(prefix)
+            ]:
+                user_sessions.pop(sid, None)
+                logger.info(
+                    f"Cleared ADK in-memory session '{sid}' (user_id: {user_id})."
+                )
+
+
+async def _maybe_auto_title_topic(
+    bot_instance: AsyncTeleBot,
+    active_genai_client: genai.Client,
+    chat_id: int,
+    thread_id: int,
+    user_prompt_text: str,
+) -> None:
+    """Generates a concise emoji-prefixed title for a new Telegram topic on its first message."""
+    clean_prompt = user_prompt_text.strip()
+    if not clean_prompt:
+        return
+    try:
+        title_prompt = (
+            "Generate a very short conversation title (2 to 5 words) with 1 fitting leading emoji "
+            "for this user message. Return ONLY the title text, no quotes or punctuation.\n\n"
+            f"Message: {clean_prompt[:400]}"
+        )
+        title_text = ""
+        for title_model in ("gemini-4-helium", "gemini-3.8-flash"):
+            try:
+                resp = await active_genai_client.aio.models.generate_content(
+                    model=title_model,
+                    contents=title_prompt,
+                    config=genai_types.GenerateContentConfig(
+                        thinking_config=genai_types.ThinkingConfig(
+                            thinking_level=genai_types.ThinkingLevel.LOW
+                        ),
+                    ),
+                )
+                if resp.text:
+                    title_text = resp.text.strip()
+                    break
+            except Exception:
+                continue
+
+        if not title_text:
+            return
+
+        title_text = title_text.splitlines()[0].strip().strip("\"'`").strip()
+        if not title_text:
+            return
+        if len(title_text) > 60:
+            title_text = title_text[:57] + "..."
+
+        await bot_instance.edit_forum_topic(
+            chat_id=chat_id,
+            message_thread_id=thread_id,
+            name=title_text,
+        )
+        logger.info(
+            f"Auto-titled Telegram topic (chat={chat_id}, thread={thread_id}) to '{title_text}'."
+        )
+    except Exception as e:
+        logger.debug(f"Auto-title skipped for chat={chat_id}, thread={thread_id}: {e}")
 
 
 async def _ensure_default_genai_client(
@@ -180,7 +256,7 @@ async def _process_urls_directly(
         )
         return False, caption_updated_for_tool
 
-    thread_id = getattr(message, "message_thread_id", None)
+    thread_id = get_message_thread_id(message)
 
     if use_draft_streaming and draft_id is not None:
         await stream_draft_update(
@@ -277,7 +353,9 @@ async def _process_urls_directly(
         )
 
         if agent_response_content_for_db_url_tool:
-            history_before_model_save = await get_history_from_db(chat_id)
+            history_before_model_save = await get_history_from_db(
+                chat_id, thread_id=thread_id
+            )
             model_turn_idx_for_url = (
                 len(history_before_model_save)
                 if history_before_model_save is not None
@@ -289,6 +367,7 @@ async def _process_urls_directly(
                 turn_index=model_turn_idx_for_url,
                 role=agent_response_content_for_db_url_tool.role,
                 parts=agent_response_content_for_db_url_tool.parts,
+                thread_id=thread_id,
             ):
                 logger.error(
                     f"Failed to save agent response (URL direct) to DB for {chat_id} at index {model_turn_idx_for_url}"
@@ -555,7 +634,12 @@ async def _process_adk_events_and_get_response(
                         chat_action = "typing"
 
                     if chat_action:
-                        await send_chat_action_safe(bot_instance, chat_id, chat_action)
+                        await send_chat_action_safe(
+                            bot_instance,
+                            chat_id,
+                            chat_action,
+                            message_thread_id=message_thread_id,
+                        )
 
                     if new_caption:
                         if use_draft_streaming and draft_id is not None:
@@ -751,8 +835,9 @@ async def _setup_ai_interaction_context(
         )
         return None
 
+    thread_id = get_message_thread_id(message)
     user_id_for_agent = str(message.from_user.id)
-    session_id_for_agent = str(chat_id)
+    session_id_for_agent = make_adk_session_id(chat_id, thread_id)
 
     model_from_settings = normalize_or_fallback_model_name(
         user_settings.get("selected_model", DEFAULT_MODEL_NAME)
@@ -788,6 +873,7 @@ async def _setup_ai_interaction_context(
         api_key=effective_api_key,
         model_name=model_for_agent,
         thinking_level=thinking_level,
+        thread_id=thread_id,
     )
     if not agent_instance:
         logger.error(f"Failed to get or create agent for chat_id {chat_id}")
@@ -811,11 +897,39 @@ async def _setup_ai_interaction_context(
             session_id=session_id_for_agent,
         )
         if not current_session:
-            await _adk_session_service.create_session(
+            new_session = await _adk_session_service.create_session(
                 app_name=runner.app_name,
                 user_id=user_id_for_agent,
                 session_id=session_id_for_agent,
             )
+            # Rehydrate prior conversation history from Supabase (e.g. switching back to an older topic or after restart)
+            prior_history = await get_history_from_db(chat_id, thread_id=thread_id)
+            if prior_history:
+                turns_to_replay = (
+                    prior_history[:-1]
+                    if prior_history[-1].role == "user"
+                    else prior_history
+                )
+                for idx, turn in enumerate(turns_to_replay):
+                    if not turn.parts:
+                        continue
+                    author = (
+                        "user"
+                        if turn.role == "user"
+                        else agent_instance.root_agent.name
+                    )
+                    await _adk_session_service.append_event(
+                        new_session,
+                        Event(
+                            invocation_id=f"rehydrate_{idx}",
+                            author=author,
+                            content=turn,
+                        ),
+                    )
+                if turns_to_replay:
+                    logger.info(
+                        f"Rehydrated {len(turns_to_replay)} prior turns into ADK session '{session_id_for_agent}'."
+                    )
     except Exception as e_sess_ensure:
         logger.error(
             f"Error explicitly ensuring ADK session for {chat_id} (user: {user_id_for_agent}, session: {session_id_for_agent}): {e_sess_ensure}",
@@ -829,6 +943,7 @@ async def _setup_ai_interaction_context(
 
     return AIInteractionContext(
         chat_id=chat_id,
+        thread_id=thread_id,
         user_id_for_agent=user_id_for_agent,
         session_id_for_agent=session_id_for_agent,
         model_for_agent=model_for_agent,
@@ -847,11 +962,12 @@ async def _finalize_interaction_and_send_response(
     audio_file_to_send: dict[str, Any] | None,
     image_file_to_send: dict[str, Any] | None,
     music_file_to_send: dict[str, Any] | None = None,
+    thread_id: int | None = None,
 ) -> None:
     """
-    Saves the agent's turn to the database and sends the response (text, audio, image) to the user.
+    Saves the agent's turn to the database and sends the response (text, audio, image, music) to the user.
     """
-    current_history_after_adk = await get_history_from_db(chat_id)
+    current_history_after_adk = await get_history_from_db(chat_id, thread_id=thread_id)
     model_turn_index = (
         len(current_history_after_adk) if current_history_after_adk is not None else 0
     )
@@ -862,6 +978,7 @@ async def _finalize_interaction_and_send_response(
             turn_index=model_turn_index,
             role=agent_response_content_for_db.role,
             parts=agent_response_content_for_db.parts,
+            thread_id=thread_id,
         ):
             logger.error(
                 f"Failed to save final agent response to DB for {chat_id} at index {model_turn_index}"
@@ -888,7 +1005,10 @@ async def _finalize_interaction_and_send_response(
             logger.info(f"Attempting to send audio file: {audio_path}")
             with open(audio_path, "rb") as audio:
                 await bot_instance.send_voice(
-                    chat_id, audio, caption="Here's the audio:"
+                    chat_id,
+                    audio,
+                    caption="Here's the audio:",
+                    message_thread_id=thread_id,
                 )
             logger.info(f"Successfully sent voice message for {chat_id}")
             try:
@@ -917,7 +1037,10 @@ async def _finalize_interaction_and_send_response(
             logger.info(f"Attempting to send image file: {image_path}")
             with open(image_path, "rb") as image_f:
                 await bot_instance.send_photo(
-                    chat_id, image_f, caption="Here's the image:"
+                    chat_id,
+                    image_f,
+                    caption="Here's the image:",
+                    message_thread_id=thread_id,
                 )
             logger.info(f"Successfully sent image for {chat_id}")
             try:
@@ -952,6 +1075,7 @@ async def _finalize_interaction_and_send_response(
                     title=track_title,
                     performer="Gemini Lyria 4",
                     caption=f"🎵 {track_title}",
+                    message_thread_id=thread_id,
                 )
             logger.info(f"Successfully sent music track for {chat_id}")
             try:
@@ -979,6 +1103,7 @@ async def _handle_ai_interaction(
     user_settings: UserSettings,
     user_input_parts: list[genai_types.Part],
     bot_instance: AsyncTeleBot,
+    is_first_turn_in_thread: bool = False,
 ) -> None:
     """
     Handles the core AI chat interaction using ADK Agent with live Telegram message draft streaming.
@@ -990,12 +1115,29 @@ async def _handle_ai_interaction(
         return
 
     chat_id = context["chat_id"]
+    thread_id = context["thread_id"]
     user_id_for_agent = context["user_id_for_agent"]
     session_id_for_agent = context["session_id_for_agent"]
     model_for_agent = context["model_for_agent"]
     urls_found = context["urls_found"]
     active_genai_client = context["active_genai_client"]
     runner = context["runner"]
+
+    # Fire-and-forget smart auto-title on the very first message of a new Telegram topic
+    if is_first_turn_in_thread and thread_id is not None:
+        first_text = next(
+            (p.text for p in user_input_parts if hasattr(p, "text") and p.text), ""
+        )
+        if first_text:
+            asyncio.create_task(
+                _maybe_auto_title_topic(
+                    bot_instance,
+                    active_genai_client,
+                    chat_id,
+                    thread_id,
+                    first_text,
+                )
+            )
 
     response_text_from_agent = "Agent did not provide a response."
     agent_response_content_for_db: genai_types.Content | None = None
@@ -1011,7 +1153,6 @@ async def _handle_ai_interaction(
     draft_id: int = (
         (getattr(message, "message_id", 0) or int(time.time() * 1000)) & 0x7FFFFFFF
     ) or 1
-    thread_id = getattr(message, "message_thread_id", None)
 
     await set_message_reaction_safe(bot_instance, chat_id, message.message_id, "👀")
 
@@ -1029,12 +1170,15 @@ async def _handle_ai_interaction(
                 use_draft_streaming = False
 
         if not use_draft_streaming:
-            await send_chat_action_safe(bot_instance, chat_id, "typing")
+            await send_chat_action_safe(
+                bot_instance, chat_id, "typing", message_thread_id=thread_id
+            )
             try:
                 waiting_animation = await bot_instance.send_animation(
                     chat_id,
                     animation=LOADING_ANIMATION_FILE_ID,
                     caption="Thinking... please wait. ✨",
+                    message_thread_id=thread_id,
                 )
             except Exception as anim_e:
                 logger.warning(
@@ -1098,6 +1242,7 @@ async def _handle_ai_interaction(
             audio_file_to_send=audio_file_to_send,
             image_file_to_send=image_file_to_send,
             music_file_to_send=music_file_to_send,
+            thread_id=thread_id,
         )
 
     except (
@@ -1141,8 +1286,9 @@ async def process_user_message(
     bot_instance: AsyncTeleBot,
 ) -> None:
     chat_id = message.chat.id
+    thread_id = get_message_thread_id(message)
     logger.info(
-        f"Processing user message for chat_id: {chat_id}, content_type: {message.content_type}"
+        f"Processing user message for chat_id: {chat_id}, thread_id: {thread_id}, content_type: {message.content_type}"
     )
 
     user_settings = await check_db_and_settings(chat_id, message, bot_instance)
@@ -1161,17 +1307,28 @@ async def process_user_message(
         )
         return
 
-    current_history_before_ai = await get_history_from_db(chat_id)
+    current_history_before_ai = await get_history_from_db(chat_id, thread_id=thread_id)
     user_turn_index = len(current_history_before_ai) if current_history_before_ai else 0
+    is_first_turn_in_thread = user_turn_index == 0
 
-    if not await save_turn_to_db(chat_id, user_turn_index, "user", user_input_parts):
+    if not await save_turn_to_db(
+        chat_id,
+        user_turn_index,
+        "user",
+        user_input_parts,
+        thread_id=thread_id,
+    ):
         logger.error(
-            f"Failed to save user turn to DB for {chat_id} at index {user_turn_index} BEFORE AI interaction."
+            f"Failed to save user turn to DB for {chat_id} (thread={thread_id}) at index {user_turn_index} BEFORE AI interaction."
         )
 
     try:
         await _handle_ai_interaction(
-            message, user_settings, user_input_parts, bot_instance
+            message,
+            user_settings,
+            user_input_parts,
+            bot_instance,
+            is_first_turn_in_thread=is_first_turn_in_thread,
         )
     except Exception as e_interaction_wrapper:
         logger.error(
@@ -1273,7 +1430,12 @@ async def process_photo_message(
         )
 
         # Cache the uploaded photo so the generate_image tool can directly edit/transform it
-        set_latest_user_photo(chat_id, downloaded_file_bytes, mime_type)
+        set_latest_user_photo(
+            chat_id,
+            downloaded_file_bytes,
+            mime_type,
+            thread_id=get_message_thread_id(message),
+        )
 
         image_part = genai_types.Part(
             inline_data=genai_types.Blob(
@@ -1480,7 +1642,12 @@ async def process_document_message(
             )
         else:
             if is_image:
-                set_latest_user_photo(chat_id, file_bytes, mime_type)
+                set_latest_user_photo(
+                    chat_id,
+                    file_bytes,
+                    mime_type,
+                    thread_id=get_message_thread_id(message),
+                )
             parts_for_gemini.append(genai_types.Part(text=prompt_text))
             effective_mime = "application/pdf" if is_pdf else mime_type
             parts_for_gemini.append(

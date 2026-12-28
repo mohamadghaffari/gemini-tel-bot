@@ -32,6 +32,16 @@ get_runtime_config().markdown_symbol.link = "🔗"
 _DRAFT_TEXT_LIMIT = 4096
 
 
+def get_message_thread_id(message: telebot_types.Message | None) -> int | None:
+    """Extracts a positive Telegram message_thread_id (for Threaded Mode / Forum Topics), or None."""
+    if message is None:
+        return None
+    tid = getattr(message, "message_thread_id", None)
+    if isinstance(tid, int) and tid > 0:
+        return tid
+    return None
+
+
 async def set_message_reaction_safe(
     bot_instance: AsyncTeleBot,
     chat_id: int,
@@ -60,10 +70,13 @@ async def send_chat_action_safe(
     bot_instance: AsyncTeleBot,
     chat_id: int,
     action: str = "typing",
+    message_thread_id: int | None = None,
 ) -> None:
     """Best-effort Telegram chat action indicator (typing, upload_photo, record_voice, etc.)."""
     try:
-        await bot_instance.send_chat_action(chat_id=chat_id, action=action)
+        await bot_instance.send_chat_action(
+            chat_id=chat_id, action=action, message_thread_id=message_thread_id
+        )
     except Exception as e:
         logger.debug(f"send_chat_action ({action}) skipped for chat {chat_id}: {e}")
 
@@ -71,12 +84,16 @@ async def send_chat_action_safe(
 async def register_bot_commands(bot_instance: AsyncTeleBot) -> None:
     """Registers the bot's native Telegram `/` command menu."""
     commands = [
-        telebot_types.BotCommand("start", "Welcome message & capabilities"),
+        telebot_types.BotCommand("new", "Start a new conversation thread"),
+        telebot_types.BotCommand("rename", "Rename the current conversation thread"),
+        telebot_types.BotCommand(
+            "delete_chat", "Delete the current conversation thread"
+        ),
         telebot_types.BotCommand("select_model", "Choose Gemini 4 / 3 / Gemma model"),
         telebot_types.BotCommand("thinking", "Adjust AI reasoning / thinking depth"),
         telebot_types.BotCommand("list_models", "List all available Gemini models"),
         telebot_types.BotCommand("current_settings", "View active model & settings"),
-        telebot_types.BotCommand("reset", "Clear conversation history"),
+        telebot_types.BotCommand("reset", "Clear history in this conversation"),
         telebot_types.BotCommand("set_api_key", "Set your personal Gemini API key"),
         telebot_types.BotCommand("clear_api_key", "Revert to bot default API key"),
         telebot_types.BotCommand("help", "Show help & supported features"),
@@ -216,6 +233,7 @@ async def _try_fix_and_resend_mermaid(
                     original_message.chat.id,
                     (item.file_name, item.file_data),
                     caption="Rendered diagram (auto-fixed attempt):",
+                    message_thread_id=get_message_thread_id(original_message),
                 )
                 return True
             elif isinstance(item, File) and item.file_name == "invalid_mermaid.txt":
@@ -242,6 +260,7 @@ async def split_and_send_message(
     bot_instance: AsyncTeleBot,
     **kwargs: Any,
 ) -> None:
+    thread_id = get_message_thread_id(message)
     try:
         boxes = await telegramify_markdown.telegramify(
             content=text,
@@ -270,6 +289,7 @@ async def split_and_send_message(
                         (file_name_to_send, item.file_data),
                         caption=item.caption_text or None,
                         caption_entities=to_telebot_entities(item.caption_entities),
+                        message_thread_id=thread_id,
                     )
                 elif isinstance(item, File) or item.content_type == ContentType.FILE:
                     assert isinstance(item, File)
@@ -328,6 +348,7 @@ async def split_and_send_message(
                                     original_mermaid_code_bytes,
                                 ),
                                 caption="Raw Mermaid code (failed to send as text).",
+                                message_thread_id=thread_id,
                             )
                     else:
                         await bot_instance.send_document(
@@ -335,12 +356,14 @@ async def split_and_send_message(
                             (file_name_to_send, item.file_data),
                             caption=item.caption_text or None,
                             caption_entities=to_telebot_entities(item.caption_entities),
+                            message_thread_id=thread_id,
                         )
             except Exception as send_error:
                 logger.error(f"Error sending item {item.content_type}: {send_error}")
                 await bot_instance.send_message(
                     message.chat.id,
                     f"⚠️ Error processing part of the message: {send_error}",
+                    message_thread_id=thread_id,
                 )
 
     except Exception as telegramify_error:
@@ -444,7 +467,10 @@ async def check_message_limit_and_increment(
                             warning_message = "You have 1 message remaining with the default API key.\n\nPlease use `/set_api_key` to provide your own Gemini API key to send more messages after this one."
                             try:
                                 await bot_instance.send_message(
-                                    chat_id, warning_message, parse_mode="Markdown"
+                                    chat_id,
+                                    warning_message,
+                                    parse_mode="Markdown",
+                                    message_thread_id=get_message_thread_id(message),
                                 )
                                 logger.info(
                                     f"Sent limit warning: 1 message remaining for {chat_id}."
@@ -460,6 +486,7 @@ async def check_message_limit_and_increment(
                                     chat_id,
                                     final_warning_message,
                                     parse_mode="Markdown",
+                                    message_thread_id=get_message_thread_id(message),
                                 )
                                 logger.info(
                                     f"Sent final limit warning message to {chat_id}."
