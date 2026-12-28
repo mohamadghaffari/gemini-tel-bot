@@ -19,6 +19,8 @@ An advanced, **agentic Telegram bot** built with Python and the **Google Agent D
 *   **🤖 Agentic AI Core (Google ADK 2.17+):** Built with the Google Agent Development Kit (`google-adk`), enabling multi-agent `AgentTool` orchestration, `BuiltInPlanner` reasoning control, SSE streaming, and an extensible tool architecture.
 *   **🌐 Latest Gemini 4 & Gemma 4 Models:** Supports **Gemini 4 Neon**, **Gemini 4 Helium** (default), **Gemini 4 Hydrogen**, **Gemini 4 Carbon**, **Gemini 3.8 Flash**, **Gemini 3.1 Pro**, and **Gemma 4**, with automatic fallback from retired models.
 *   **🧠 Configurable Thinking Depth (`/thinking`):** Tune Gemini 4 / 3 reasoning effort on the fly (`Auto`, `Minimal`, `Low`, `Medium`, `High`) powered by ADK `BuiltInPlanner` and `ThinkingConfig`.
+*   **✨ Telegram Rich Messages (`sendRichMessage` & `<tg-thinking>`):** Uses Telegram Bot API 10.1+ Rich Messages (up to 32K chars) for native rendered **tables**, **LaTeX math**, real headings, live **`<tg-thinking>`** reasoning drafts, collapsible **`<details>`** reasoning drawers, subtle model/tool footers, and automatic **RTL** detection for Persian/Arabic — with automatic graceful fallback to classic MarkdownV2.
+*   **📱 Interactive Telegram Mini App (`/studio` & Menu Button):** Built-in HTML5/JS Studio & Settings dashboard hosted on FastAPI and secured with Telegram HMAC-SHA256 `initData` authentication. Manage models, thinking depth, TTS voice speaker (`Kore`, `Puck`, `Charon`, `Fenrir`, `Aoede`, `Zephyr`), image aspect ratios, custom persona/system prompts, masked API keys, and generate images (**Nano Banana 3**) or music (**Lyria 4**) right inside Telegram!
 *   **🗂️ Multi-Conversation Threaded Mode (Native Telegram Topics):** Enable **Threaded Mode** in `@BotFather` (*Bot Settings → Threaded Mode*) for a ChatGPT-style sidebar of separate conversation tabs right inside Telegram! Each topic keeps isolated AI memory, photo-editing context, and Supabase history (auto-rehydrated across restarts), with automatic AI topic naming after your first message plus `/new`, `/rename`, and `/delete_chat`.
 *   **⚡ Real-Time Telegram Streaming & Native UX:** Streams partial responses live via Telegram's `sendMessageDraft` API + ADK `StreamingMode.SSE`, registers native `/` slash command menus (`setMyCommands`), reacts with `👀` while processing (`setMessageReaction`), and sends context-aware chat actions (`upload_photo`, `record_voice`, `typing`).
 *   **📸🎙️📄 Full Multimodal Input:** Send text, URLs, photos (for Q&A or direct editing), **voice notes / audio files**, and **PDFs / code / text documents**.
@@ -281,6 +283,7 @@ Start a chat with your bot on Telegram (either the local test instance or the de
 *   Look out for formatted responses, code sent as files, and rendered Mermaid diagrams!
 *   Use commands:
     *   `/new [title]`: Start a new conversation thread (Threaded Mode).
+    *   `/studio`: Launch the interactive Gemini Studio & Settings Mini App.
     *   `/rename <title>`: Rename the current conversation thread.
     *   `/delete_chat`: Clear history and delete the current conversation thread.
     *   `/start` or `/help`: Show welcome message and commands list.

@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gemini Studio & Settings</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #0b1020);
+      --bg-secondary: var(--tg-theme-secondary-bg-color, #131a30);
+      --text: var(--tg-theme-text-color, #eef2ff);
+      --hint: var(--tg-theme-hint-color, #8e9cc0);
+      --accent: var(--tg-theme-button-color, #5b8cff);
+      --accent-text: var(--tg-theme-button-text-color, #ffffff);
+      --border: rgba(148, 163, 184, 0.18);
+      --grad: linear-gradient(135deg, #4f8cff 0%, #8b5cf6 52%, #ec4899 100%);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 14px 14px 86px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .hero {
+      background: var(--grad);
+      border-radius: 18px;
+      padding: 16px 18px;
+      color: #fff;
+      margin-bottom: 14px;
+      box-shadow: 0 10px 28px rgba(79, 140, 255, 0.22);
+    }
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.2);
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+    .hero p {
+      margin: 6px 0 0;
+      font-size: 13px;
+      opacity: 0.92;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      background: var(--bg-secondary);
+      padding: 5px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--hint);
+      font-weight: 600;
+      font-size: 13px;
+      padding: 9px 6px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: var(--accent-text);
+      box-shadow: 0 4px 12px rgba(91, 140, 255, 0.28);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--hint);
+      margin: 0 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .model-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }
+    .model-card {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+      border-radius: 12px;
+      padding: 10px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: border-color 0.15s, transform 0.1s, background 0.15s;
+    }
+    .model-card:active { transform: scale(0.98); }
+    .model-card.selected {
+      border-color: var(--accent);
+      background: rgba(91, 140, 255, 0.14);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .model-name {
+      font-size: 13px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+    .model-sub {
+      font-size: 11px;
+      color: var(--hint);
+      margin-top: 3px;
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .pill {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .pill.selected {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: transparent;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .switch-desc {
+      font-size: 12px;
+      color: var(--hint);
+      margin-top: 2px;
+    }
+    .switch {
+      position: relative;
+      width: 48px;
+      height: 28px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      inset: 0;
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 999px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .slider:before {
+      content: "";
+      position: absolute;
+      height: 22px;
+      width: 22px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider:before { transform: translateX(20px); }
+    textarea, input[type="password"], input[type="text"] {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-family: inherit;
+      font-size: 14px;
+      outline: none;
+    }
+    textarea:focus, input:focus { border-color: var(--accent); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border: none;
+      border-radius: 12px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--accent);
+      color: var(--accent-text);
+      width: 100%;
+      transition: opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary {
+      background: rgba(148, 163, 184, 0.16);
+      color: var(--text);
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.18);
+      color: #f87171;
+    }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+    .save-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 12px 14px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      z-index: 20;
+    }
+    .preview-box {
+      margin-top: 12px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      padding: 10px;
+      display: none;
+    }
+    .preview-box img {
+      width: 100%;
+      border-radius: 10px;
+      display: block;
+    }
+    .preview-box audio {
+      width: 100%;
+      margin-top: 8px;
+    }
+    .toast {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-20px);
+      background: #10b981;
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.25s ease;
+      z-index: 50;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    }
+    .toast.error { background: #ef4444; }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .muted { color: var(--hint); font-size: 12px; }
+    .status-banner {
+      background: rgba(245, 158, 11, 0.15);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fbbf24;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      margin-bottom: 12px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast">Saved!</div>
+
+  <div class="hero">
+    <div class="hero-top">
+      <h1>✨ Gemini Studio</h1>
+      <span id="versionBadge" class="badge">v0.3 · Rich Mode</span>
+    </div>
+    <p id="heroSubtitle">Loading your Telegram configuration...</p>
+  </div>
+
+  <div id="authWarning" class="status-banner"></div>
+
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="settings">⚙️ Settings</button>
+    <button class="tab-btn" data-tab="persona">🎭 Persona</button>
+    <button class="tab-btn" data-tab="studio">🎨 Studio</button>
+  </div>
+
+  <!-- TAB 1: SETTINGS -->
+  <section id="tab-settings" class="panel active">
+    <div class="card">
+      <div class="card-title">
+        <span>🧠 Chat Model</span>
+        <span id="activeModelLabel" class="muted"></span>
+      </div>
+      <div id="modelGrid" class="model-grid"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>💭 Thinking Depth (Gemini 4 / 3)</span></div>
+      <div id="thinkingPills" class="pill-row"></div>
+    </div>
+
+    <div class="card">
+      <div class="switch-row">
+        <div>
+          <div style="font-weight:700;font-size:14px;">✨ Telegram Rich Messages</div>
+          <div class="switch-desc">Native tables, LaTeX math, live &lt;tg-thinking&gt; drafts, collapsible reasoning, and auto-RTL.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="richModeToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>🗣️ Voice TTS Speaker</span></div>
+      <div id="voicePills" class="pill-row"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>🖼️ Default Image Aspect Ratio</span></div>
+      <div id="ratioPills" class="pill-row"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: PERSONA & KEY -->
+  <section id="tab-persona" class="panel">
+    <div class="card">
+      <div class="card-title"><span>🎭 Quick Persona Presets</span></div>
+      <div id="personaPills" class="pill-row"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>📝 Custom System Prompt</span>
+        <span id="promptCounter" class="muted">0 / 1500</span>
+      </div>
+      <textarea id="customPromptInput" rows="5" maxlength="1500" placeholder="Optional instructions for how Gemini should respond to you (tone, language, role, formatting)..."></textarea>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>🔑 Personal Gemini API Key</span>
+        <span id="keyStatusBadge" class="muted">Default key</span>
+      </div>
+      <p class="muted" style="margin:0 0 8px;">Your key is sent over HTTPS directly—never saved in your Telegram chat history.</p>
+      <input type="password" id="apiKeyInput" placeholder="Paste AIzaSy... key to override default" autocomplete="off" />
+      <div class="btn-row">
+        <button id="saveKeyBtn" class="btn" type="button">Save Key</button>
+        <button id="clearKeyBtn" class="btn btn-danger" type="button" style="width:auto;">Clear</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3: CREATIVE STUDIO -->
+  <section id="tab-studio" class="panel">
+    <div class="card">
+      <div class="card-title"><span>🎨 Nano Banana 3 Image Studio</span></div>
+      <textarea id="studioImgPrompt" rows="3" placeholder="Describe the image to create (e.g., Cozy futuristic Berlin cafe in the rain, neon reflections, cinematic lighting)..."></textarea>
+      <div class="pill-row" id="studioImgStyles" style="margin:10px 0;"></div>
+      <div class="pill-row" id="studioRatioPills" style="margin-bottom:10px;"></div>
+      <div class="switch-row" style="margin-bottom:10px;">
+        <span class="muted">Also send result to my Telegram chat</span>
+        <label class="switch">
+          <input type="checkbox" id="imgSendToChat" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <button id="genImgBtn" class="btn" type="button">✨ Generate Image</button>
+      <div id="imgPreviewBox" class="preview-box">
+        <img id="imgPreviewEl" alt="Generated preview" />
+        <div id="imgPreviewCaption" class="muted" style="margin-top:6px;"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>🎵 Lyria 4 Music Studio</span></div>
+      <textarea id="studioMusicPrompt" rows="3" placeholder="Describe genre, instruments, mood, tempo (e.g., Warm lo-fi Rhodes piano with soft rain and mellow drums)..."></textarea>
+      <div class="pill-row" id="studioMusicMoods" style="margin:10px 0;"></div>
+      <div class="switch-row" style="margin-bottom:10px;">
+        <span class="muted">Also send audio track to my Telegram chat</span>
+        <label class="switch">
+          <input type="checkbox" id="musicSendToChat" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <button id="genMusicBtn" class="btn" type="button">🎵 Compose Music Track</button>
+      <div id="musicPreviewBox" class="preview-box">
+        <div id="musicTitleEl" style="font-weight:700;font-size:14px;"></div>
+        <audio id="musicAudioEl" controls></audio>
+        <div id="musicDescEl" class="muted" style="margin-top:6px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="save-bar" id="saveBar">
+    <button id="saveSettingsBtn" class="btn" type="button">💾 Save Preferences</button>
+  </div>
+
+  <script>
+    const tg = window.Telegram ? window.Telegram.WebApp : null;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const initData = tg ? (tg.initData || "") : "";
+    const state = {
+      selected_model: "gemini-4-helium",
+      thinking_level: "auto",
+      tts_voice: "Kore",
+      image_aspect_ratio: "1:1",
+      studio_ratio: "1:1",
+      custom_system_prompt: "",
+      rich_messages_enabled: true,
+      persona_presets: {},
+      models: []
+    };
+
+    const MODEL_BADGES = {
+      "gemini-4-neon": "🧠 Flagship",
+      "gemini-4-helium": "⚡ Fast Default",
+      "gemini-4-hydrogen": "💨 Ultra Fast",
+      "gemini-4-carbon": "⚖️ Balanced",
+      "gemini-3.8-flash": "✨ Flash 3.8",
+      "gemini-3.1-pro-preview": "💎 Pro 3.1",
+      "gemma-4-31b-it": "🔓 Open 31B",
+      "gemma-4-26b-a4b-it": "🔓 Open 26B"
+    };
+
+    function haptic(type = "light") {
+      try {
+        if (!tg || !tg.HapticFeedback) return;
+        if (type === "success" || type === "error") {
+          tg.HapticFeedback.notificationOccurred(type);
+        } else {
+          tg.HapticFeedback.impactOccurred(type);
+        }
+      } catch (_) {}
+    }
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.toggle("error", isError);
+      el.classList.add("show");
+      haptic(isError ? "error" : "success");
+      setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = Object.assign(
+        { "Content-Type": "application/json", "X-Telegram-Init-Data": initData },
+        options.headers || {}
+      );
+      const res = await fetch(path, { ...options, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        haptic("light");
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        document.getElementById(`tab-${tab}`).classList.add("active");
+        document.getElementById("saveBar").style.display = tab === "studio" ? "none" : "block";
+      });
+    });
+
+    function renderModels() {
+      const grid = document.getElementById("modelGrid");
+      grid.innerHTML = "";
+      document.getElementById("activeModelLabel").textContent = state.selected_model;
+      state.models.forEach((m) => {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "model-card" + (m.id === state.selected_model ? " selected" : "");
+        const tag = MODEL_BADGES[m.id] || "Gemini / Gemma";
+        card.innerHTML = `<div class="model-name">${m.id}</div><div class="model-sub">${tag}</div>`;
+        card.addEventListener("click", () => {
+          haptic("light");
+          state.selected_model = m.id;
+          renderModels();
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    function renderPills(containerId, items, currentVal, onPick, labelFn = (x) => x) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = "";
+      items.forEach((val) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pill" + (val === currentVal ? " selected" : "");
+        b.textContent = labelFn(val);
+        b.addEventListener("click", () => {
+          haptic("light");
+          onPick(val);
+        });
+        el.appendChild(b);
+      });
+    }
+
+    function renderAllOptions(options) {
+      renderPills("thinkingPills", options.thinking_levels, state.thinking_level, (v) => {
+        state.thinking_level = v;
+        renderAllOptions(options);
+      }, (v) => v.charAt(0).toUpperCase() + v.slice(1));
+
+      renderPills("voicePills", options.tts_voices, state.tts_voice, (v) => {
+        state.tts_voice = v;
+        renderAllOptions(options);
+      });
+
+      renderPills("ratioPills", options.aspect_ratios, state.image_aspect_ratio, (v) => {
+        state.image_aspect_ratio = v;
+        state.studio_ratio = v;
+        renderAllOptions(options);
+      });
+
+      renderPills("studioRatioPills", options.aspect_ratios, state.studio_ratio, (v) => {
+        state.studio_ratio = v;
+        renderAllOptions(options);
+      });
+
+      const presetKeys = Object.keys(options.persona_presets || {});
+      renderPills("personaPills", presetKeys, null, (key) => {
+        const preset = options.persona_presets[key];
+        const ta = document.getElementById("customPromptInput");
+        ta.value = preset.prompt || "";
+        state.custom_system_prompt = ta.value;
+        updatePromptCounter();
+        showToast(`Loaded "${preset.label}" preset`);
+      }, (key) => options.persona_presets[key].label);
+    }
+
+    function updatePromptCounter() {
+      const ta = document.getElementById("customPromptInput");
+      document.getElementById("promptCounter").textContent = `${ta.value.length} / 1500`;
+    }
+    document.getElementById("customPromptInput").addEventListener("input", (e) => {
+      state.custom_system_prompt = e.target.value;
+      updatePromptCounter();
+    });
+
+    // Studio quick style chips
+    const IMG_STYLES = ["Photorealistic", "Cyberpunk Neon", "Studio Minimalist", "Watercolor", "3D Render"];
+    const MUSIC_MOODS = ["Lo-Fi Chill", "Upbeat Synthwave", "Cinematic Orchestra", "Acoustic Guitar", "Ambient Focus"];
+    renderPills("studioImgStyles", IMG_STYLES, null, (style) => {
+      const ta = document.getElementById("studioImgPrompt");
+      ta.value = ta.value.trim() ? `${ta.value.trim()}, ${style} style` : `${style} artwork of `;
+      ta.focus();
+    });
+    renderPills("studioMusicMoods", MUSIC_MOODS, null, (mood) => {
+      const ta = document.getElementById("studioMusicPrompt");
+      ta.value = ta.value.trim() ? `${ta.value.trim()}, ${mood}` : `${mood} instrumental track, `;
+      ta.focus();
+    });
+
+    async function bootstrap() {
+      if (!initData) {
+        const warn = document.getElementById("authWarning");
+        warn.style.display = "block";
+        warn.textContent = "Open this Mini App from inside your Telegram bot (@TelGeminiBot -> Studio button or /studio) to authenticate and save settings.";
+        document.getElementById("heroSubtitle").textContent = "Preview mode (outside Telegram)";
+        return;
+      }
+      try {
+        const data = await apiFetch("/api/webapp/bootstrap");
+        state.selected_model = data.selected_model;
+        state.thinking_level = data.preferences.thinking_level;
+        state.tts_voice = data.preferences.tts_voice;
+        state.image_aspect_ratio = data.preferences.image_aspect_ratio;
+        state.studio_ratio = data.preferences.image_aspect_ratio;
+        state.custom_system_prompt = data.preferences.custom_system_prompt || "";
+        state.rich_messages_enabled = data.preferences.rich_messages_enabled;
+        state.models = data.models || [];
+        state.persona_presets = data.options.persona_presets || {};
+
+        const name = data.user.first_name || data.user.username || "there";
+        const usage = data.has_custom_api_key
+          ? "Custom API Key Active (Unlimited)"
+          : `Default Key: ${data.message_count}/${data.default_key_message_limit} msgs`;
+        document.getElementById("heroSubtitle").textContent = `Hi ${name} · ${usage}`;
+        document.getElementById("richModeToggle").checked = state.rich_messages_enabled;
+        document.getElementById("customPromptInput").value = state.custom_system_prompt;
+        updatePromptCounter();
+        document.getElementById("keyStatusBadge").textContent = data.has_custom_api_key
+          ? `Custom (${data.api_key_masked})`
+          : "Bot default key";
+
+        renderModels();
+        renderAllOptions(data.options);
+      } catch (err) {
+        const warn = document.getElementById("authWarning");
+        warn.style.display = "block";
+        warn.textContent = err.message;
+        document.getElementById("heroSubtitle").textContent = "Failed to load settings";
+      }
+    }
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("saveSettingsBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        await apiFetch("/api/webapp/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            selected_model: state.selected_model,
+            thinking_level: state.thinking_level,
+            tts_voice: state.tts_voice,
+            image_aspect_ratio: state.image_aspect_ratio,
+            custom_system_prompt: document.getElementById("customPromptInput").value,
+            rich_messages_enabled: document.getElementById("richModeToggle").checked
+          })
+        });
+        showToast("Preferences saved!");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "💾 Save Preferences";
+      }
+    });
+
+    document.getElementById("saveKeyBtn").addEventListener("click", async () => {
+      const keyVal = document.getElementById("apiKeyInput").value.trim();
+      if (!keyVal) return showToast("Paste a Gemini API key first", true);
+      try {
+        const res = await apiFetch("/api/webapp/settings", {
+          method: "POST",
+          body: JSON.stringify({ gemini_api_key: keyVal })
+        });
+        document.getElementById("apiKeyInput").value = "";
+        document.getElementById("keyStatusBadge").textContent = `Custom (${res.api_key_masked})`;
+        showToast("API key saved securely!");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("clearKeyBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/webapp/settings", {
+          method: "POST",
+          body: JSON.stringify({ gemini_api_key: "__CLEAR__" })
+        });
+        document.getElementById("keyStatusBadge").textContent = "Bot default key";
+        showToast("Reverted to default API key");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("genImgBtn").addEventListener("click", async () => {
+      const prompt = document.getElementById("studioImgPrompt").value.trim();
+      if (!prompt) return showToast("Enter an image prompt first", true);
+      const btn = document.getElementById("genImgBtn");
+      btn.disabled = true;
+      btn.textContent = "🎨 Generating with Nano Banana 3...";
+      try {
+        const res = await apiFetch("/api/webapp/generate-image", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt,
+            aspect_ratio: state.studio_ratio,
+            send_to_chat: document.getElementById("imgSendToChat").checked
+          })
+        });
+        document.getElementById("imgPreviewEl").src = res.image_data_url;
+        document.getElementById("imgPreviewCaption").textContent = res.sent_to_chat
+          ? "✅ Sent to your Telegram chat!"
+          : "Generated preview ready";
+        document.getElementById("imgPreviewBox").style.display = "block";
+        showToast("Image generated!");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "✨ Generate Image";
+      }
+    });
+
+    document.getElementById("genMusicBtn").addEventListener("click", async () => {
+      const prompt = document.getElementById("studioMusicPrompt").value.trim();
+      if (!prompt) return showToast("Describe your music track first", true);
+      const btn = document.getElementById("genMusicBtn");
+      btn.disabled = true;
+      btn.textContent = "🎵 Composing with Lyria 4...";
+      try {
+        const res = await apiFetch("/api/webapp/generate-music", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt,
+            send_to_chat: document.getElementById("musicSendToChat").checked
+          })
+        });
+        document.getElementById("musicTitleEl").textContent = `🎵 ${res.title}`;
+        document.getElementById("musicAudioEl").src = res.audio_data_url;
+        document.getElementById("musicDescEl").textContent = res.sent_to_chat
+          ? "✅ Track sent to your Telegram chat!"
+          : res.description;
+        document.getElementById("musicPreviewBox").style.display = "block";
+        showToast("Music track composed!");
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🎵 Compose Music Track";
+      }
+    });
+
+    bootstrap();
+  </script>
+</body>
+</html>

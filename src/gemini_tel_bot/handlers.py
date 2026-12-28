@@ -12,6 +12,7 @@ from .config import (
     IMAGE_GENERATION_MODEL,
     MUSIC_GENERATION_MODEL,
     VOICE_MODEL,
+    WEBAPP_BASE_URL,
 )
 from .db import (
     clear_history_in_db,
@@ -31,6 +32,7 @@ from .multi_tool_agent.agent import (
     get_chat_thinking_level,
     set_chat_thinking_level,
 )
+from .preferences import get_chat_preferences
 from .processing import (
     clear_adk_session,
     process_document_message,
@@ -100,6 +102,7 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             "• 🌦️ Weather Forecasts & 📊 Mermaid Diagrams\n\n"
             "Available commands:\n"
             "/new [title] - Start a new conversation thread\n"
+            "/studio - Open the interactive Gemini Studio & Settings Mini App\n"
             "/rename <title> - Rename the current conversation thread\n"
             "/delete_chat - Delete the current conversation thread\n"
             "/select_model - Choose a Gemini 4 / 3 / Gemma model\n"
@@ -759,16 +762,21 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
 
         current_model = user_settings.get("selected_model", DEFAULT_MODEL_NAME)
         current_message_count = user_settings.get("message_count", 0)
-        current_thinking = get_chat_thinking_level(chat_id)
+        prefs = get_chat_preferences(chat_id)
+        current_thinking = prefs["thinking_level"]
+        rich_status = "Enabled" if prefs["rich_messages_enabled"] else "Classic"
+        persona_status = "Custom" if prefs["custom_system_prompt"] else "Default"
 
         settings_text = (
             "*Your Current Settings*:\n"
             f"API Key: {api_key_status}\n"
             f"Chat Model: `{current_model}`\n"
             f"Thinking Depth: `{current_thinking}` \\(change with /thinking\\)\n"
-            f"Image Model: `{IMAGE_GENERATION_MODEL}`\n"
+            f"Rich Messages: `{rich_status}`\n"
+            f"Voice TTS: `{VOICE_MODEL}` \\(speaker: `{prefs['tts_voice']}`\\)\n"
+            f"Image Model: `{IMAGE_GENERATION_MODEL}` \\(ratio: `{prefs['image_aspect_ratio']}`\\)\n"
             f"Music Model: `{MUSIC_GENERATION_MODEL}`\n"
-            f"Voice TTS Model: `{VOICE_MODEL}`\n"
+            f"Persona: `{persona_status}`\n"
             f"Web Search Grounding: `{'Enabled' if ENABLE_WEB_SEARCH else 'Disabled'}`\n"
         )
 
@@ -777,15 +785,58 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
             if current_message_count >= DEFAULT_KEY_MESSAGE_LIMIT:
                 settings_text += "  \\(Limit reached. Use /set_api_key for unlimited messages\\.\\)\n"
 
+        studio_markup: telebot_types.InlineKeyboardMarkup | None = None
+        if WEBAPP_BASE_URL:
+            studio_markup = telebot_types.InlineKeyboardMarkup()
+            studio_markup.add(
+                telebot_types.InlineKeyboardButton(
+                    "✨ Open Gemini Studio & Settings",
+                    web_app=telebot_types.WebAppInfo(url=f"{WEBAPP_BASE_URL}/app"),
+                )
+            )
+
         try:
             await bot_for_reply.reply_to(
-                message, settings_text, parse_mode="MarkdownV2"
+                message,
+                settings_text,
+                parse_mode="MarkdownV2",
+                reply_markup=studio_markup,
             )
             logger.info(f"User {chat_id} /current_settings completed.")
         except Exception as e:
             logger.error(
                 f"Failed to send current settings to {chat_id}: {e}", exc_info=True
             )
+
+    async def handle_studio_command(
+        message: telebot_types.Message, bot_for_reply: AsyncTeleBot
+    ) -> None:
+        """Handles /studio command to launch the interactive Telegram Mini App."""
+        chat_id = message.chat.id
+        if not WEBAPP_BASE_URL:
+            await bot_for_reply.reply_to(
+                message,
+                "The Gemini Studio Mini App requires HTTPS webhook hosting (`WEBHOOK_URL` or `WEBAPP_URL` configured).",
+                parse_mode="Markdown",
+            )
+            return
+
+        markup = telebot_types.InlineKeyboardMarkup()
+        markup.add(
+            telebot_types.InlineKeyboardButton(
+                "✨ Launch Gemini Studio & Settings",
+                web_app=telebot_types.WebAppInfo(url=f"{WEBAPP_BASE_URL}/app"),
+            )
+        )
+        try:
+            await bot_for_reply.reply_to(
+                message,
+                "Open **Gemini Studio** to customize your model, thinking depth, TTS voice, persona, API key, or create images & music with **Nano Banana 3** and **Lyria 4**:",
+                parse_mode="Markdown",
+                reply_markup=markup,
+            )
+        except Exception as e:
+            logger.error(f"Failed to send /studio launcher to {chat_id}: {e}")
 
     async def handle_unknown_command(
         message: telebot_types.Message, bot_for_reply: AsyncTeleBot
@@ -970,6 +1021,10 @@ def register_handlers(bot_instance: AsyncTeleBot) -> None:
     @bot_instance.message_handler(commands=["thinking"])
     async def thinking_wrapper(message: telebot_types.Message) -> None:
         await handle_thinking_command(message, bot_instance)
+
+    @bot_instance.message_handler(commands=["studio", "settings"])
+    async def studio_wrapper(message: telebot_types.Message) -> None:
+        await handle_studio_command(message, bot_instance)
 
     @bot_instance.message_handler(
         func=lambda message: message.text and not message.text.startswith("/"),

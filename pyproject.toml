@@ -1,6 +1,6 @@
 [project]
 name = "gemini-tel-bot"
-version = "0.3.0"
+version = "0.4.0"
 description = "A versatile Telegram bot built with Python that allows users to chat with Google Gemini models."
 authors = [
     {name = "Mohammad GhaffariFar", email = "mohammaddevgermany@gmail.com"},
@@ -87,3 +87,6 @@ disallow_any_unimported = false
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 backend-path = ["."]
+
+[tool.setuptools.package-data]
+"gemini_tel_bot.api" = ["webapp_ui.html"]
