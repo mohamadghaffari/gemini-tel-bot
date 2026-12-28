@@ -168,7 +168,11 @@ class TelegramBotAgent:
         return await get_chat_history_impl(chat_id=self.chat_id)
 
     async def generate_speech(self, text_to_speak: str) -> dict[str, Any]:
-        """Generates speech from text using Google's Text-to-Speech API."""
+        """Generates speech from text using Google's Text-to-Speech API.
+
+        Args:
+            text_to_speak (str): ONLY the exact words to be spoken aloud. Do NOT include stage directions or prefixes like 'Say cheerfully:' or 'Read aloud:'.
+        """
         if self.effective_google_api_key is None:
             logger.error(
                 f"Cannot generate speech for chat {self.chat_id}: effective_google_api_key is None."

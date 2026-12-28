@@ -2,6 +2,7 @@ import datetime
 import logging
 import mimetypes
 import os
+import re
 import struct
 import tempfile
 import time
@@ -336,14 +337,29 @@ def _convert_raw_to_wav_bytes_for_tools(
     return header + audio_data
 
 
+_TTS_STAGE_DIRECTION_PREFIX_RE = re.compile(
+    r"^\s*(?:say|speak|read|announce|whisper|shout|narrate)\b[^:\n]{0,40}:\s*",
+    re.IGNORECASE,
+)
+
+
+def _strip_tts_stage_direction(text: str) -> str:
+    """Removes accidental leading stage-direction prefixes (e.g. 'Say cheerfully: ') so TTS won't read them aloud."""
+    cleaned = _TTS_STAGE_DIRECTION_PREFIX_RE.sub("", text, count=1).strip()
+    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned or text.strip()
+
+
 async def generate_speech_impl(
     text_to_speak: str, api_key_for_tool: str
 ) -> dict[str, Any]:
     """Generates speech from text using Google's Gemini Text-to-Speech API."""
+    cleaned_text = _strip_tts_stage_direction(text_to_speak)
     logger.info(
-        f"Tool: generate_speech_impl called for text: '{text_to_speak[:50]}...'"
+        f"Tool: generate_speech_impl called for text: '{cleaned_text[:50]}...' (raw: '{text_to_speak[:50]}...')"
     )
-    if not text_to_speak.strip():
+    if not cleaned_text:
         return {"status": "error", "message": "Input text cannot be empty."}
 
     if not api_key_for_tool:
@@ -373,7 +389,7 @@ async def generate_speech_impl(
         )
         response = await client.aio.models.generate_content(
             model=qualified_tts_model_name,
-            contents=text_to_speak,
+            contents=cleaned_text,
             config=speech_generation_config,
         )
 
