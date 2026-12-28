@@ -16,27 +16,29 @@ An advanced, **agentic Telegram bot** built with Python and the **Google Agent D
 
 ## ✨ Core Features & Capabilities
 
-*   **🤖 Agentic AI Core (Google ADK 2.x):** Built with the Google Agent Development Kit (`google-adk`), enabling sophisticated tool use, function calling, SSE streaming, and an extensible agent-based architecture.
-*   **🌐 Advanced Gemini Model Integration:** Interact with the latest Google Gemini models (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-4-argon`, `gemini-3.1-pro-preview`, `gemma-4-31b-it`, and more). Automatically falls back from retired 1.x / 2.x models to `gemini-3.8-flash`.
-*   **⚡ Real-Time Telegram Message Streaming (`sendMessageDraft`):** Streams partial responses live into Telegram using the Bot API's native `sendMessageDraft` endpoint and ADK's `StreamingMode.SSE`, complete with Telegram's native `"Thinking…"` indicator before the final formatted message is persisted.
-*   **🛠️ Extensible Tool & Agent System:** Designed for easy addition of new custom tools and agents, allowing developers to tailor the bot's capabilities for diverse applications.
-*   **📸 Multimodal Input:** Send text messages, photos with captions, and URLs to interact with the bot.
-*   **💾 Conversation History:** Maintains context by remembering previous turns, including text, photo captions/placeholders, and outcomes of tool usage.
-*   **🔑 User API Keys & ⚙️ Model Selection:** Users can manage their own Google Gemini API keys and select preferred models via commands.
-*   **🚀 Flexible Deployment:** Supports both **Long Polling** mode (great for dedicated Ubuntu VPS servers or local development) and **Webhook** mode (via FastAPI/Uvicorn).
+*   **🤖 Agentic AI Core (Google ADK 2.17+):** Built with the Google Agent Development Kit (`google-adk`), enabling multi-agent `AgentTool` orchestration, `BuiltInPlanner` reasoning control, SSE streaming, and an extensible tool architecture.
+*   **🌐 Latest Gemini 4 & Gemma 4 Models:** Supports **Gemini 4 Neon**, **Gemini 4 Helium** (default), **Gemini 4 Hydrogen**, **Gemini 4 Carbon**, **Gemini 3.8 Flash**, **Gemini 3.1 Pro**, and **Gemma 4**, with automatic fallback from retired models.
+*   **🧠 Configurable Thinking Depth (`/thinking`):** Tune Gemini 4 / 3 reasoning effort on the fly (`Auto`, `Minimal`, `Low`, `Medium`, `High`) powered by ADK `BuiltInPlanner` and `ThinkingConfig`.
+*   **⚡ Real-Time Telegram Streaming & Native UX:** Streams partial responses live via Telegram's `sendMessageDraft` API + ADK `StreamingMode.SSE`, registers native `/` slash command menus (`setMyCommands`), reacts with `👀` while processing (`setMessageReaction`), and sends context-aware chat actions (`upload_photo`, `record_voice`, `typing`).
+*   **📸🎙️📄 Full Multimodal Input:** Send text, URLs, photos (for Q&A or direct editing), **voice notes / audio files**, and **PDFs / code / text documents**.
+*   **💾 Conversation History:** Maintains context in Supabase across turns, including text, media placeholders, and tool usage.
+*   **🔑 User API Keys & ⚙️ 2-Column Model Picker:** Manage personal Gemini API keys and switch models via a clean 2-column inline button menu with active-model indicators.
+*   **🚀 Flexible Deployment:** Supports both **Webhook** mode (FastAPI + Uvicorn + Caddy auto-HTTPS) and **Long Polling** mode.
 *   **💅 Rich Formatting (via [telegramify-markdown 1.4+](https://github.com/sudoskys/telegramify-markdown/)):**
     *   Entity-based formatting (`to_telebot_entities`) with `MarkdownV2` fallback.
     *   Sends large code blocks and tables as downloadable files.
     *   Renders Mermaid diagrams directly in chat.
 
 ### 🧰 Default Tools Showcase (Powered by ADK)
-The bot comes with a set of pre-configured tools, demonstrating its agentic capabilities:
-*   **🔗 URL Context Retrieval**: Provide URLs as context; the bot can fetch and use their content.
-*   **🗣️ Native Text-to-Speech (TTS)**: Converts text responses into high-quality spoken audio.
-*   **🖼️ Image Generation & Photo Editing (`gemini-3.1-flash-image` / Imagen)**: Generates brand-new images from text prompts and directly edits/transforms user-uploaded photos (e.g., background swaps, placing you in new scenes).
+The bot comes with a set of pre-configured agentic tools:
+*   **🔍 Live Google Search (`web_search` AgentTool)**: Multi-agent ADK sub-agent grounded in live Google Search for up-to-date news, facts, versions, and references.
+*   **🔗 URL Context Retrieval**: Provide URLs as context; the bot fetches and summarizes their live content with streaming.
+*   **🖼️ Image Generation & Photo Editing (`gemini-nano-banana-3` / Imagen)**: Generates brand-new images from text prompts and directly edits/transforms user-uploaded photos (e.g., background swaps, placing you in new scenes).
+*   **🎵 Music Generation (`lyria-4`)**: Composes original music tracks and instrumental clips from text prompts and delivers them as Telegram audio files.
+*   **🗣️ Native Text-to-Speech (`gemini-3.8-flash-tts`)**: Converts text responses into high-quality spoken audio voice messages.
 *   **🕒 Get Current Time**: Tells the current date and time.
-*   **🌦️ Get Weather**: Provides current weather information for a specified city (requires `OPEN_WEATHER_API_KEY` configuration).
-*   **📚 Chat History Access**: Can access and search within the current chat's history.
+*   **🌦️ Get Weather**: Provides current weather and 5-day forecasts for a specified city (requires `OPEN_WEATHER_API_KEY`).
+*   **📚 Chat History Access**: Searches and recalls recent turns from the current chat.
 *   *(Easily add more tools based on your needs!)*
 
 ## 📝 Important Notes & Context
@@ -99,7 +101,7 @@ This bot requires two tables in your Supabase project: `user_settings` and `chat
     CREATE TABLE IF NOT EXISTS public.user_settings (
       chat_id BIGINT PRIMARY KEY,
       gemini_api_key TEXT NULL,
-      selected_model TEXT NOT NULL DEFAULT 'gemini-3.8-flash',
+      selected_model TEXT NOT NULL DEFAULT 'gemini-4-helium',
       message_count INTEGER NOT NULL DEFAULT 0
     );
 
@@ -278,12 +280,13 @@ Start a chat with your bot on Telegram (either the local test instance or the de
 *   Look out for formatted responses, code sent as files, and rendered Mermaid diagrams!
 *   Use commands:
     *   `/start` or `/help`: Show welcome message and commands list.
+    *   `/select_model`: Choose a Gemini 4 / 3 / Gemma model via inline buttons.
+    *   `/thinking`: Adjust AI reasoning depth (`auto`, `minimal`, `low`, `medium`, `high`).
+    *   `/list_models`: List models available with your current API key.
+    *   `/current_settings`: Show your current model, thinking depth, and API configuration.
     *   `/reset`: Clear your chat history.
     *   `/set_api_key`: Start setting your personal Gemini API key.
     *   `/clear_api_key`: Revert to the bot's default key.
-    *   `/list_models`: List models available with your current API key.
-    *   `/select_model`: Choose a model via buttons.
-    *   `/current_settings`: Show your current configuration.
 
 ## 🐛 Debugging
 
