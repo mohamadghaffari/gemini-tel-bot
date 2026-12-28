@@ -1,6 +1,6 @@
 [project]
 name = "gemini-tel-bot"
-version = "0.2.0"
+version = "0.3.0"
 description = "A versatile Telegram bot built with Python that allows users to chat with Google Gemini models."
 authors = [
     {name = "Mohammad GhaffariFar", email = "mohammaddevgermany@gmail.com"},
